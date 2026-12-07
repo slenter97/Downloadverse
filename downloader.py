@@ -9,7 +9,7 @@ Dipendenze: solo libreria standard di Python. La logica di trasferimento è
 indipendente dalla GUI e comunica gli aggiornamenti tramite queue.Queue.
 """
 
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.2.0"
 
 import email.message
 import base64
@@ -116,16 +116,26 @@ def _load_crypto():
 # coda resta importabile e testabile anche su server/headless senza Tcl/Tk.
 tk = filedialog = messagebox = ttk = None
 FluidScrollbar = None
+PillEntryFrame = None
+RoundedPanel = None
 
 
 def _load_tkinter():
-    global tk, filedialog, messagebox, ttk, FluidScrollbar
+    global tk, filedialog, messagebox, ttk, FluidScrollbar, PillEntryFrame, RoundedPanel
     if tk is None:
         import tkinter as _tk
         from tkinter import filedialog as _filedialog, messagebox as _messagebox, ttk as _ttk
         tk, filedialog, messagebox, ttk = _tk, _filedialog, _messagebox, _ttk
-        from fluid_scrollbar import FluidScrollbar as _FluidScrollbar
+        from fluid_scrollbar import (FluidScrollbar as _FluidScrollbar,
+                                     PillEntryFrame as _PillEntryFrame,
+                                     RoundedPanel as _RoundedPanel,
+                                     RoundedButton as _RoundedButton)
         FluidScrollbar = _FluidScrollbar
+        PillEntryFrame = _PillEntryFrame
+        RoundedPanel = _RoundedPanel
+        # Tutti i pulsanti dell'app (finestra principale e dialoghi) usano la
+        # versione con angoli arrotondati, con la stessa interfaccia di ttk.Button.
+        ttk.Button = _RoundedButton
 
 
 def _center_window(window, parent=None):
@@ -616,6 +626,19 @@ def _load_libtorrent():
         return None
     lt = _libtorrent
     return lt
+
+def _preload_libtorrent():
+    """Importa libtorrent nel thread chiamante (quello della GUI).
+
+    La prima importazione da un thread secondario, mentre Tk gira nel thread
+    principale, manda in crash l'intero processo ("PyEval_RestoreThread: the
+    GIL is released"): per questo va fatta prima di avviare i worker.
+    """
+    try:
+        _load_libtorrent()
+    except Exception:
+        logging.exception("Importazione di libtorrent fallita")
+
 
 # UI translations (Italian is the source language; all displayed strings use these catalogs).
 
@@ -1348,6 +1371,26 @@ FR_STRINGS["La ricerca torrent usa solo fonti legali: Internet Archive (pubblico
     "La recherche de torrents n'utilise que des sources légales : Internet Archive "
     "(domaine public, Creative Commons, logiciels libres).")
 
+UI_STRINGS["Internet Archive è sempre attivo. Le API che aggiungi (es. RuTracker) vengono usate solo se le configuri."] = (
+    "Internet Archive is always enabled. The APIs you add (e.g. RuTracker) are "
+    "used only if you configure them.",
+    "Internet Archive ist immer aktiv. Die von Ihnen hinzugefügten APIs "
+    "(z. B. RuTracker) werden nur verwendet, wenn Sie sie konfigurieren.")
+ES_STRINGS["Internet Archive è sempre attivo. Le API che aggiungi (es. RuTracker) vengono usate solo se le configuri."] = (
+    "Internet Archive está siempre activo. Las API que añadas (p. ej. RuTracker) "
+    "solo se usan si las configuras.")
+FR_STRINGS["Internet Archive è sempre attivo. Le API che aggiungi (es. RuTracker) vengono usate solo se le configuri."] = (
+    "Internet Archive est toujours actif. Les API que vous ajoutez (par ex. "
+    "RuTracker) ne sont utilisées que si vous les configurez.")
+
+UI_STRINGS["Ricerca e download dei .torrent che richiedono un account."] = (
+    "Search and download of .torrent files that require an account.",
+    "Suche und Download von .torrent-Dateien, die ein Konto erfordern.")
+ES_STRINGS["Ricerca e download dei .torrent che richiedono un account."] = (
+    "Búsqueda y descarga de archivos .torrent que requieren una cuenta.")
+FR_STRINGS["Ricerca e download dei .torrent che richiedono un account."] = (
+    "Recherche et téléchargement des fichiers .torrent nécessitant un compte.")
+
 UI_STRINGS["API di ricerca personalizzata (facoltativa)"] = (
     "Custom search API (optional)", "Benutzerdefinierte Such-API (optional)")
 ES_STRINGS["API di ricerca personalizzata (facoltativa)"] = (
@@ -1520,6 +1563,42 @@ FR_STRINGS["Scrivi il nome di un servizio noto (es. Internet Archive) oppure il 
     "Saisissez le nom d'un service connu (par ex. Internet Archive) ou le "
     "domaine/l'URL complète de l'API. Si l'API n'est pas trouvée, collez l'URL "
     "avec {query} ou [QUERY] à la place du texte recherché.")
+
+UI_STRINGS["Scrivi il nome di un servizio noto (es. Internet Archive o RuTracker) oppure il dominio/URL completo dell'API. Se l'API non viene trovata, incolla l'URL con {query} o [QUERY] al posto del testo cercato."] = (
+    "Enter the name of a known service (e.g. Internet Archive or RuTracker) or "
+    "the domain/full API URL. If the API is not found, paste the URL with {query} "
+    "or [QUERY] in place of the search text.",
+    "Geben Sie den Namen eines bekannten Dienstes (z. B. Internet Archive oder "
+    "RuTracker) oder die Domain/vollständige API-URL ein. Wenn die API nicht "
+    "gefunden wird, fügen Sie die URL mit {query} oder [QUERY] anstelle des "
+    "Suchtexts ein.")
+ES_STRINGS["Scrivi il nome di un servizio noto (es. Internet Archive o RuTracker) oppure il dominio/URL completo dell'API. Se l'API non viene trovata, incolla l'URL con {query} o [QUERY] al posto del testo cercato."] = (
+    "Escribe el nombre de un servicio conocido (p. ej. Internet Archive o "
+    "RuTracker) o el dominio/URL completo de la API. Si no se encuentra la API, "
+    "pega la URL con {query} o [QUERY] en lugar del texto buscado.")
+FR_STRINGS["Scrivi il nome di un servizio noto (es. Internet Archive o RuTracker) oppure il dominio/URL completo dell'API. Se l'API non viene trovata, incolla l'URL con {query} o [QUERY] al posto del testo cercato."] = (
+    "Saisissez le nom d'un service connu (par ex. Internet Archive ou RuTracker) "
+    "ou le domaine/l'URL complète de l'API. Si l'API n'est pas trouvée, collez "
+    "l'URL avec {query} ou [QUERY] à la place du texte recherché.")
+
+UI_STRINGS["Scrivi il nome di un servizio noto (es. Internet Archive, RuTracker, The Pirate Bay o Torrents-CSV) oppure il dominio/URL completo dell'API. Se l'API non viene trovata, incolla l'URL con {query} o [QUERY] al posto del testo cercato."] = (
+    "Enter the name of a known service (e.g. Internet Archive, RuTracker, The "
+    "Pirate Bay or Torrents-CSV) or the domain/full API URL. If the API is not "
+    "found, paste the URL with {query} or [QUERY] in place of the search text.",
+    "Geben Sie den Namen eines bekannten Dienstes (z. B. Internet Archive, "
+    "RuTracker, The Pirate Bay oder Torrents-CSV) oder die Domain/vollständige "
+    "API-URL ein. Wenn die API nicht gefunden wird, fügen Sie die URL mit "
+    "{query} oder [QUERY] anstelle des Suchtexts ein.")
+ES_STRINGS["Scrivi il nome di un servizio noto (es. Internet Archive, RuTracker, The Pirate Bay o Torrents-CSV) oppure il dominio/URL completo dell'API. Se l'API non viene trovata, incolla l'URL con {query} o [QUERY] al posto del testo cercato."] = (
+    "Escribe el nombre de un servicio conocido (p. ej. Internet Archive, "
+    "RuTracker, The Pirate Bay o Torrents-CSV) o el dominio/URL completo de la "
+    "API. Si no se encuentra la API, pega la URL con {query} o [QUERY] en lugar "
+    "del texto buscado.")
+FR_STRINGS["Scrivi il nome di un servizio noto (es. Internet Archive, RuTracker, The Pirate Bay o Torrents-CSV) oppure il dominio/URL completo dell'API. Se l'API non viene trovata, incolla l'URL con {query} o [QUERY] al posto del testo cercato."] = (
+    "Saisissez le nom d'un service connu (par ex. Internet Archive, RuTracker, "
+    "The Pirate Bay ou Torrents-CSV) ou le domaine/l'URL complète de l'API. Si "
+    "l'API n'est pas trouvée, collez l'URL avec {query} ou [QUERY] à la place "
+    "du texte recherché.")
 
 UI_STRINGS["Verifica"] = ("Check", "Prüfen")
 ES_STRINGS["Verifica"] = "Verificar"
@@ -1940,6 +2019,24 @@ ES_STRINGS["Bonus"] = "Extra"
 FR_STRINGS["Bonus"] = "Bonus"
 
 
+UI_STRINGS["attivi"] = ("active", "aktiv")
+ES_STRINGS["attivi"] = "activos"
+FR_STRINGS["attivi"] = "actifs"
+UI_STRINGS["in coda"] = ("queued", "in Warteschlange")
+ES_STRINGS["in coda"] = "en cola"
+FR_STRINGS["in coda"] = "en file"
+UI_STRINGS["Nessun download attivo"] = ("No active downloads", "Keine aktiven Downloads")
+ES_STRINGS["Nessun download attivo"] = "Ninguna descarga activa"
+FR_STRINGS["Nessun download attivo"] = "Aucun téléchargement actif"
+UI_STRINGS["Incolla un link o un magnet nella barra qui sopra"] = (
+    "Paste a link or magnet in the bar above",
+    "Fügen Sie oben einen Link oder Magnet ein")
+ES_STRINGS["Incolla un link o un magnet nella barra qui sopra"] = (
+    "Pega un enlace o magnet en la barra de arriba")
+FR_STRINGS["Incolla un link o un magnet nella barra qui sopra"] = (
+    "Collez un lien ou un magnet dans la barre ci-dessus")
+
+
 def translate_ui(text, language):
     if language == "it": return text
     pair = UI_STRINGS.get(text)
@@ -2328,7 +2425,9 @@ def save_browser_auth(host, cookie, user_agent="", path=None):
 
 def remove_browser_auth(host, path=None):
     """Rimuove i cookie salvati per un host."""
-    host = (host or "").strip().lower().strip(".")
+    # Stessa normalizzazione di save_browser_auth (porta esclusa), altrimenti
+    # una voce salvata come "host:8080" non si potrebbe più rimuovere.
+    host = (host or "").strip().lower().split(":", 1)[0].strip().strip(".")
     target = path or COOKIE_CONFIG_PATH
     data = load_browser_auth(target)
     if host in data:
@@ -2352,6 +2451,16 @@ THIRD_PARTY_LOGIN_SITES = (
         "save_domains": ("archive.org",),
         "required_any": ("logged-in-user", "logged-in-sig", "test-cookie"),
         "note": "Archive.org, LibriVox e altri contenuti che richiedono l'accesso.",
+    },
+    {
+        "key": "rutracker",
+        "name": "RuTracker",
+        "login_url": "https://rutracker.org/forum/login.php",
+        "domain": "rutracker.org",
+        "cookie_domains": ("rutracker.org", "rutracker.net"),
+        "save_domains": ("rutracker.org", "rutracker.net"),
+        "required_any": ("bb_session",),
+        "note": "Ricerca e download dei .torrent che richiedono un account.",
     },
     {
         "key": "mediafire",
@@ -2752,6 +2861,12 @@ def _request_with_fallback(session, method, url, config_path=None, **kwargs):
             candidate.close()
         except Exception as exc:
             first_error = first_error or exc
+        # Il trasporto alternativo non è stato adottato: chiudilo per non
+        # accumulare sessioni (pool di connessioni/thread) a ogni tentativo.
+        try:
+            alternate.close()
+        except Exception:
+            pass
     if response is not None:
         # Nessun trasporto alternativo disponibile: il chiamante gestisce la
         # risposta (challenge Cloudflare o contenuto) senza riceverla chiusa.
@@ -3788,7 +3903,440 @@ TORRENT_SEARCH_API_CATALOG = (
         "builtin": True,
         "url": "",
     },
+    {
+        "name": "RuTracker",
+        "aliases": ("rutracker", "rutracker.org", "rutracker.net",
+                    "rutracker.cc", "t-ru.org"),
+        "builtin": False,
+        "url": "https://api.rutracker.cc/v1/",
+    },
+    {
+        "name": "The Pirate Bay",
+        "aliases": ("the pirate bay", "pirate bay", "piratebay", "tpb",
+                    "apibay"),
+        "builtin": False,
+        "url": "https://apibay.org/q.php?q={query}",
+    },
+    {
+        "name": "Torrents-CSV",
+        "aliases": ("torrents-csv", "torrents csv", "torrentscsv"),
+        "builtin": False,
+        "url": "https://torrents-csv.com/service/search?q={query}&size=50",
+    },
+    {
+        "name": "TheRARBG",
+        "aliases": ("therarbg", "the rarbg", "rarbg"),
+        "builtin": False,
+        "url": "https://therarbg.to/api/v1/search?q={query}",
+    },
 )
+
+RUTRACKER_API_BASES = (
+    "https://api.rutracker.cc/v1",
+    "https://api.t-ru.org/v1",
+    "https://api.rutracker.org/v1",
+)
+RUTRACKER_FORUM_BASES = (
+    "https://rutracker.org/forum",
+    "https://rutracker.net/forum",
+)
+RUTRACKER_ANNOUNCE = "http://bt.t-ru.org/ann?magnet"
+_RUTRACKER_API_LOCK = threading.Lock()
+_rutracker_api_base = ""
+
+_RUTRACKER_TOPIC_RE = re.compile(
+    r"(?:[?&]t=|/forum/t/|/topic/)(\d{3,12})", re.I)
+_RUTRACKER_HASH_RE = re.compile(r"[0-9A-Fa-f]{40}")
+_RUTRACKER_ROW_RE = re.compile(r'<tr id="trs-tr-\d+".*?</tr>', re.S)
+_RUTRACKER_ROW_ID_RE = re.compile(
+    r'data-topic_id="(\d+)"[^>]*>(.*?)</a>', re.S)
+_RUTRACKER_TS_RE = re.compile(r'data-ts_text="(-?\d+)"')
+_RUTRACKER_LEECH_RE = re.compile(r'leechmed[^>]*>(?:<b>)?(\d+)', re.I)
+
+
+def is_rutracker_api(url="", name=""):
+    """Riconosce gli endpoint API ufficiali e i mirror di RuTracker."""
+    text = (url or "").strip()
+    label = (name or "").strip().casefold()
+    if not text:
+        return label in ("rutracker", "rutracker.org")
+    try:
+        host = (urllib.parse.urlsplit(text).hostname or "").casefold()
+    except ValueError:
+        return False
+    return host in {
+        "api.rutracker.cc", "api.rutracker.org", "api.t-ru.org",
+        "rutracker.cc", "rutracker.org", "www.rutracker.org",
+        "rutracker.net", "www.rutracker.net",
+    }
+
+
+def _rutracker_api_get(session, method, params, timeout=20):
+    """Chiama l'API v1 provando i mirror; restituisce il dizionario result."""
+    global _rutracker_api_base
+    with _RUTRACKER_API_LOCK:
+        current = _rutracker_api_base
+    bases = [current] if current else []
+    bases.extend(base for base in RUTRACKER_API_BASES if base not in bases)
+    error = ""
+    for base in bases:
+        try:
+            response = session.get(f"{base}/{method}", params=params,
+                                   timeout=timeout, allow_redirects=True)
+            if response.status_code != 200:
+                error = f"HTTP {response.status_code}"
+                continue
+            body = response.content or b""
+            if body[:2] == b"\x1f\x8b":
+                try:
+                    body = zlib.decompress(body, 16 + zlib.MAX_WBITS)
+                except zlib.error:
+                    pass
+            payload = json.loads(body.decode("utf-8", "replace"))
+        except Exception as exc:
+            error = str(exc) or exc.__class__.__name__
+            continue
+        if isinstance(payload, dict) and payload.get("error"):
+            detail = payload.get("error") or {}
+            error = str(detail.get("text") or detail.get("code")
+                        or "errore API")
+            continue
+        result = payload.get("result") if isinstance(payload, dict) else None
+        if not isinstance(result, (dict, list)):
+            error = "risposta non valida"
+            continue
+        with _RUTRACKER_API_LOCK:
+            _rutracker_api_base = base
+        return result
+    if error:
+        logging.info("RuTracker API non disponibile: %s", error)
+    return None
+
+
+def _rutracker_magnet(info_hash, name):
+    """Magnet con l'announcer ufficiale di RuTracker."""
+    return (_torrent_magnet(info_hash, name) + "&tr="
+            + urllib.parse.quote(RUTRACKER_ANNOUNCE, safe=""))
+
+
+def _rutracker_topic_id(value):
+    text = (value or "").strip()
+    match = _RUTRACKER_TOPIC_RE.search(text)
+    if match:
+        return match.group(1)
+    if re.fullmatch(r"\d{5,9}", text):
+        return text
+    return ""
+
+
+def _rutracker_info_hash(value):
+    text = (value or "").strip()
+    if text.casefold().startswith("magnet:?"):
+        parsed = parse_magnet_uri(text)
+        return str((parsed or {}).get("info_hash") or "")
+    return text.upper() if _RUTRACKER_HASH_RE.fullmatch(text) else ""
+
+
+def _rutracker_html(response):
+    """Decodifica le pagine del forum, codificate in windows-1251."""
+    content = getattr(response, "content", b"") or b""
+    return content.decode("cp1251", "replace")
+
+
+def _rutracker_is_challenge(html):
+    snippet = (html or "")[:20000].casefold()
+    return ("just a moment" in snippet or "cf-chl-" in snippet
+            or "challenge-platform" in snippet)
+
+
+def _rutracker_requires_login(html):
+    snippet = (html or "")[:40000]
+    return ('name="login_username"' in snippet
+            and 'trs-tr-' not in snippet)
+
+
+def _parse_rutracker_search_rows(html, limit):
+    rows = []
+    for block in _RUTRACKER_ROW_RE.findall(html or "")[:max(1, limit)]:
+        match = _RUTRACKER_ROW_ID_RE.search(block)
+        if not match:
+            continue
+        topic_id = match.group(1)
+        name = html_module.unescape(re.sub(r"<[^>]+>", "", match.group(2)))
+        name = re.sub(r"\s+", " ", name).strip()
+        if not name:
+            continue
+        numbers = _RUTRACKER_TS_RE.findall(block)
+        size = _torrent_search_int(numbers[0], 0) if numbers else 0
+        seeders = (_torrent_search_int(numbers[1], 0)
+                   if len(numbers) > 1 else 0)
+        leech_match = _RUTRACKER_LEECH_RE.search(block)
+        leechers = (_torrent_search_int(leech_match.group(1), 0)
+                    if leech_match else 0)
+        rows.append({
+            "infohash": "",
+            "name": name[:300],
+            "size": max(0, size),
+            "seeders": max(0, seeders),
+            "leechers": max(0, leechers),
+            "popularity": 0,
+            "source": "RuTracker",
+            "magnet": None,
+            "torrent_url": f"https://rutracker.org/forum/dl.php?t={topic_id}",
+            "identifier": topic_id,
+        })
+    return rows
+
+
+def _rutracker_hashes(session, topic_ids):
+    """Recupera in batch gli info-hash dei topic tramite l'API v1."""
+    hashes = {}
+    pending = []
+    for value in topic_ids:
+        topic_id = str(value or "").strip()
+        if topic_id.isdigit() and topic_id not in pending:
+            pending.append(topic_id)
+    for start in range(0, len(pending), 100):
+        chunk = pending[start:start + 100]
+        result = _rutracker_api_get(
+            session, "get_tor_hash",
+            {"by": "topic_id", "val": ",".join(chunk)})
+        if not isinstance(result, dict):
+            break
+        for topic_id, value in result.items():
+            if (isinstance(value, str)
+                    and _RUTRACKER_HASH_RE.fullmatch(value)):
+                hashes[str(topic_id)] = value
+    return hashes
+
+
+def _rutracker_peer_stats(session, topic_ids):
+    """Recupera seeders/leechers aggiornati tramite l'API v1."""
+    stats = {}
+    pending = []
+    for value in topic_ids:
+        topic_id = str(value or "").strip()
+        if topic_id.isdigit() and topic_id not in pending:
+            pending.append(topic_id)
+    for start in range(0, len(pending), 100):
+        chunk = pending[start:start + 100]
+        result = _rutracker_api_get(
+            session, "get_peer_stats",
+            {"by": "topic_id", "val": ",".join(chunk)})
+        if not isinstance(result, dict):
+            break
+        for topic_id, value in result.items():
+            if isinstance(value, (list, tuple)) and len(value) >= 2:
+                stats[str(topic_id)] = value
+    return stats
+
+
+def _rutracker_topic_page(session, topic_id):
+    """Titolo e magnet dalla pagina del topic (fallback senza API)."""
+    for base in RUTRACKER_FORUM_BASES:
+        try:
+            response = session.get(f"{base}/viewtopic.php?t={topic_id}",
+                                   timeout=25, allow_redirects=True)
+        except Exception:
+            continue
+        if response.status_code != 200:
+            continue
+        html = _rutracker_html(response)
+        if _rutracker_is_challenge(html) or _rutracker_requires_login(html):
+            continue
+        title = ""
+        match = re.search(r"<title>(.*?)</title>", html, re.S | re.I)
+        if match:
+            title = html_module.unescape(
+                re.sub(r"<[^>]+>", "", match.group(1)))
+            title = re.sub(r"\s+", " ", title).strip()
+            title = re.sub(r"\s*(?:::|»)\s*RuTracker.*$", "", title,
+                           flags=re.I).strip()
+        magnet = ""
+        match = re.search(
+            r'magnet:\?xt=urn:btih:[0-9A-Fa-f]{40}[^"\'\s<]*', html)
+        if match:
+            magnet = html_module.unescape(match.group(0))
+        if title or magnet:
+            return title, magnet
+    return "", ""
+
+
+def _rutracker_topic_result(session, topic_id):
+    """Metadati di un singolo topic, da URL/ID o da info-hash."""
+    data = _rutracker_api_get(
+        session, "get_tor_topic_data",
+        {"by": "topic_id", "val": topic_id})
+    info = {}
+    if isinstance(data, dict):
+        info = data.get(str(topic_id))
+        if not isinstance(info, dict):
+            info = next((value for value in data.values()
+                         if isinstance(value, dict)), {})
+    info_hash = str(info.get("info_hash") or "").strip()
+    name = str(info.get("title") or info.get("name") or "").strip()
+    size = _torrent_search_int(
+        info.get("size") or info.get("tor_size"), 0)
+    seeders = leechers = None
+    peer = _rutracker_peer_stats(session, [topic_id]).get(str(topic_id))
+    if isinstance(peer, (list, tuple)) and len(peer) >= 2:
+        seeders = _torrent_search_int(peer[0], 0)
+        leechers = _torrent_search_int(peer[1], 0)
+    if not info_hash:
+        info_hash = _rutracker_hashes(session, [topic_id]).get(
+            str(topic_id), "")
+    if not name or not info_hash or not size:
+        page_title, page_magnet = _rutracker_topic_page(session, topic_id)
+        if page_title:
+            name = name or page_title
+        if page_magnet and not info_hash:
+            info_hash = _rutracker_info_hash(page_magnet)
+    if not name:
+        name = f"RuTracker #{topic_id}"
+    return [{
+        "infohash": (info_hash or "").lower(),
+        "name": name[:300],
+        "size": max(0, size),
+        "seeders": seeders,
+        "leechers": leechers,
+        "popularity": 0,
+        "source": "RuTracker",
+        "magnet": (_rutracker_magnet(info_hash, name)
+                   if info_hash else None),
+        "torrent_url": f"https://rutracker.org/forum/dl.php?t={topic_id}",
+        "identifier": str(topic_id),
+    }]
+
+
+def _torrent_search_rutracker(query, session=None, limit=30):
+    """Ricerca RuTracker: API v1 per metadati/hash, forum per il testo."""
+    query = (query or "").strip()
+    if not query:
+        return []
+    if query.casefold().startswith("magnet:?"):
+        parsed = parse_magnet_uri(query)
+        if not parsed:
+            return []
+        name = str(parsed.get("name") or parsed.get("info_hash") or "")
+        return [{
+            "infohash": str(parsed.get("info_hash") or "").lower(),
+            "name": name[:300] or "Torrent",
+            "size": 0,
+            "seeders": None,
+            "leechers": None,
+            "popularity": 0,
+            "source": "RuTracker",
+            "magnet": query,
+            "torrent_url": None,
+            "identifier": "",
+        }]
+    own_session = make_http_session(RUTRACKER_FORUM_BASES[0] + "/")
+    try:
+        topic_id = _rutracker_topic_id(query)
+        info_hash = _rutracker_info_hash(query)
+        if not topic_id and info_hash:
+            result = _rutracker_api_get(
+                own_session, "get_topic_id",
+                {"by": "hash", "val": info_hash})
+            if isinstance(result, dict):
+                for key, value in result.items():
+                    if str(key).upper() == info_hash.upper():
+                        topic_id = str(value or "")
+                        break
+                if not topic_id and result:
+                    topic_id = str(next(iter(result.values())) or "")
+        if topic_id:
+            return _rutracker_topic_result(own_session, topic_id)[:limit]
+        encoded = urllib.parse.quote_plus(
+            query, encoding="cp1251", errors="replace")
+        rows = []
+        error = ""
+        for base in RUTRACKER_FORUM_BASES:
+            try:
+                response = own_session.get(
+                    f"{base}/tracker.php?nm={encoded}",
+                    timeout=25, allow_redirects=True)
+            except Exception as exc:
+                error = str(exc) or exc.__class__.__name__
+                continue
+            if response.status_code != 200:
+                error = f"HTTP {response.status_code}"
+                continue
+            html = _rutracker_html(response)
+            if _rutracker_is_challenge(html):
+                error = "Cloudflare"
+                continue
+            if _rutracker_requires_login(html):
+                error = "login richiesto"
+                continue
+            rows = _parse_rutracker_search_rows(html, limit)
+            if rows or 'id="tor-tbl"' in html:
+                break
+            error = "formato non riconosciuto"
+        if error and not rows:
+            logging.info("Ricerca RuTracker non riuscita: %s", error)
+            return []
+        if not rows:
+            return []
+        topic_ids = [row["identifier"] for row in rows]
+        hashes = _rutracker_hashes(own_session, topic_ids)
+        stats = _rutracker_peer_stats(own_session, topic_ids)
+        for row in rows:
+            topic = row["identifier"]
+            value = hashes.get(topic, "")
+            if value:
+                row["infohash"] = value.lower()
+                row["magnet"] = _rutracker_magnet(value, row["name"])
+            peer = stats.get(topic)
+            if isinstance(peer, (list, tuple)) and len(peer) >= 2:
+                row["seeders"] = max(0, _torrent_search_int(
+                    peer[0], row["seeders"] or 0))
+                row["leechers"] = max(0, _torrent_search_int(
+                    peer[1], row["leechers"] or 0))
+        return rows[:limit]
+    finally:
+        try:
+            own_session.close()
+        except Exception:
+            pass
+
+
+def _test_rutracker_api():
+    """Verifica API v1 o, se disabilitata, la raggiungibilità del forum."""
+    session = make_http_session(RUTRACKER_API_BASES[0] + "/")
+    detail = ""
+    try:
+        result = _rutracker_api_get(
+            session, "get_limit", {}, timeout=15)
+        if isinstance(result, dict) and result.get("limit") is not None:
+            return {"ok": True, "results": 0, "error": "", "detail": ""}
+        encoded = urllib.parse.quote_plus("test", encoding="cp1251")
+        for base in RUTRACKER_FORUM_BASES:
+            try:
+                response = session.get(
+                    f"{base}/tracker.php?nm={encoded}",
+                    timeout=15, allow_redirects=True)
+            except Exception as exc:
+                detail = str(exc) or exc.__class__.__name__
+                continue
+            if response.status_code != 200:
+                detail = str(response.status_code)
+                continue
+            html = _rutracker_html(response)
+            if _rutracker_is_challenge(html):
+                return {"ok": False, "results": 0, "error": "network",
+                        "detail": "Cloudflare"}
+            if (_rutracker_requires_login(html)
+                    or 'id="tor-tbl"' in html or "trs-tr-" in html):
+                return {"ok": True, "results": 0, "error": "", "detail": ""}
+            detail = "formato non riconosciuto"
+        return {"ok": False, "results": 0, "error": "network",
+                "detail": detail or "API non disponibile"}
+    finally:
+        try:
+            session.close()
+        except Exception:
+            pass
 
 
 def resolve_torrent_search_api(value):
@@ -4050,6 +4598,8 @@ def test_torrent_search_api(api_url, session=None):
     api_url = (api_url or "").strip()
     if not api_url:
         return {"ok": False, "results": 0, "error": "missing", "detail": ""}
+    if is_rutracker_api(api_url):
+        return _test_rutracker_api()
     placeholder = None
     for match in re.finditer(r"\[[A-Za-z0-9_]+\]", api_url):
         if match.group(0).casefold() != "[query]":
@@ -4136,6 +4686,9 @@ def search_public_torrents(query, limit=60, custom_apis=None):
             url = str(api.get("url") or "").strip()
             name = str(api.get("name") or "API personalizzata").strip()
             if not url:
+                continue
+            if is_rutracker_api(url, name):
+                providers.append((name, _torrent_search_rutracker))
                 continue
             providers.append((
                 name,
@@ -4368,6 +4921,7 @@ class DownloadManager:
         parsed = parse_magnet_uri(url)
         if not parsed:
             raise ValueError("Magnet non valido: è richiesto un hash BTIH (xt=urn:btih:…).")
+        _preload_libtorrent()
         with self._condition:
             existing = next((t for t in self.tasks if t.url == url and
                              (t.torrent_placeholder or t.torrent_job is not None)), None)
@@ -4395,6 +4949,7 @@ class DownloadManager:
         path = os.path.abspath(os.path.expanduser(path))
         if not os.path.isfile(path) or not path.lower().endswith(".torrent"):
             raise ValueError("Seleziona un file .torrent valido.")
+        _preload_libtorrent()
         with self._condition:
             existing = next(
                 (t for t in self.tasks if t.torrent_placeholder
@@ -4470,21 +5025,17 @@ class DownloadManager:
                 return
             info = lt.torrent_info(path)
             session = self._get_torrent_session()
-            params = {"ti": info, "save_path": self.destination,
-                      "file_priorities": [0] * info.files().num_files()}
-            try:
-                handle = session.add_torrent(params)
-                try: handle.set_max_connections(self.connections_limit)
-                except Exception: pass
-            except (TypeError, AttributeError):
-                params_obj = lt.add_torrent_params()
-                params_obj.ti = info
-                params_obj.save_path = self.destination
-                try: params_obj.file_priorities = [0] * info.files().num_files()
-                except Exception: pass
-                handle = session.add_torrent(params_obj)
-                try: handle.set_max_connections(self.connections_limit)
-                except Exception: pass
+            # Si usa l'oggetto add_torrent_params: la forma a dizionario,
+            # chiamata da un thread secondario mentre Tk è attivo, manda in
+            # crash libtorrent (GIL rilasciato senza stato del thread).
+            params_obj = lt.add_torrent_params()
+            params_obj.ti = info
+            params_obj.save_path = self.destination
+            try: params_obj.file_priorities = [0] * info.files().num_files()
+            except Exception: pass
+            handle = session.add_torrent(params_obj)
+            try: handle.set_max_connections(self.connections_limit)
+            except Exception: pass
             job = TorrentJob(session, handle, path)
             try: handle.pause()
             except Exception: pass
@@ -4725,7 +5276,10 @@ class DownloadManager:
                     os.chmod(task.path, mode | stat.S_IWRITE)
                 except OSError:
                     logging.exception("Impossibile rendere scrivibile il file torrent %s", task.path)
-            elif task.state == "Annullato" and task.path and os.path.isfile(task.path):
+            elif (task.state == "Annullato" and task.path and os.path.isfile(task.path)
+                    and not getattr(job, "closing", False)):
+                # Chiudendo il programma i task vengono fermati ma non annullati
+                # dall'utente: il parziale va conservato per riprendere dopo.
                 try:
                     os.chmod(task.path, os.stat(task.path).st_mode | stat.S_IWRITE)
                     os.remove(task.path)
@@ -4790,7 +5344,10 @@ class DownloadManager:
                 if name and not task.preferred_name:
                     task.name = sanitize_filename(name, task.name)
             elif name and not task.preferred_name:
-                task.name = filename_from_headers(name, {})
+                # `name` è già un nome file, non un URL: passarlo a
+                # filename_from_headers troncava i nomi con "?" o "#" e
+                # decodificava erroneamente le sequenze "%xx".
+                task.name = sanitize_filename(name, task.name)
             if task.state == "Risoluzione link…":
                 task.state = "Connessione…" if task.running else "In coda"
         except Exception as exc:
@@ -4912,7 +5469,7 @@ class DownloadManager:
             self._condition.notify_all()
         self._notify(task)
 
-    def start_now(self, task):
+    def start_now(self, task, keep_progress=False):
         with self._condition:
             if task.running:
                 return False
@@ -4924,7 +5481,13 @@ class DownloadManager:
             task.cancel_event.clear()
             task.pause_event.set()
             task.state, task.error = "In avvio", ""
-            task.downloaded, task.total, task.speed = 0, None, 0.0
+            if keep_progress:
+                # Ripresa di un download messo in pausa: i dati già scritti
+                # (.part o file torrent) restano e vengono ripresi.
+                task.persist_on_close = True
+                task.speed = 0.0
+            else:
+                task.downloaded, task.total, task.speed = 0, None, 0.0
             task.running = True
             task.bypass = True
             task.limit_paused = False
@@ -4952,6 +5515,8 @@ class DownloadManager:
         )
         changed = []
         with self._condition:
+            if not should_pause:
+                self._queue_enabled = True
             for task in tasks:
                 if task.running:
                     continue
@@ -5096,7 +5661,8 @@ class DownloadManager:
     def _cleanup_removed_torrent_file(self, task, job):
         while task.running:
             time.sleep(0.05)
-        if task.state == "Annullato" and task.path and os.path.isfile(task.path):
+        if (task.state == "Annullato" and task.path and os.path.isfile(task.path)
+                and not getattr(job, "closing", False)):
             try:
                 os.chmod(task.path, os.stat(task.path).st_mode | stat.S_IWRITE)
                 os.remove(task.path)
@@ -5379,6 +5945,13 @@ class DownloadManager:
             response.close()
             if task.cancel_event.is_set():
                 raise InterruptedError("Download annullato")
+            # Connessione chiusa prematuramente: non promuovere un file
+            # troncato a "Completato". Con Content-Encoding la lunghezza
+            # dichiarata riguarda i byte compressi, quindi il confronto non vale.
+            if (task.total is not None and task.downloaded < task.total
+                    and not response.headers.get("Content-Encoding")):
+                raise IOError(
+                    f"Download incompleto: ricevuti {task.downloaded} byte su {task.total}.")
             if getattr(task, "mega_info", None):
                 task.state = "In corso"
                 self._notify(task)
@@ -5522,7 +6095,10 @@ class DownloadManager:
             # selezione, con dimensione diversa e non già usati da libtorrent.
             preexisting_size = getattr(job, "preexisting", {}).get(index, 0)
             expected_size = int(item.get("size") or 0)
-            if preexisting_size and preexisting_size != expected_size:
+            # Un torrent ripristinato dalla sessione ha già dati parziali suoi:
+            # non sono file dell'utente da sovrascrivere, vanno ripresi.
+            restored = bool(getattr(task, "persist_on_close", False))
+            if preexisting_size and preexisting_size != expected_size and not restored:
                 try:
                     progress_values = job.handle.file_progress()
                     own_bytes = (int(progress_values[index])
@@ -5542,8 +6118,23 @@ class DownloadManager:
                         task.state, task.error = "Annullato", "Sovrascrittura rifiutata"
                         return
             task.path = final_path
-            task.downloaded = 0
+            task.downloaded = (int(getattr(task, "_restore_downloaded", 0) or 0)
+                               if restored else 0)
             task.total = item["size"]
+            if preexisting_size or restored:
+                # Dopo la riapertura libtorrent non conosce i dati già scritti:
+                # un ricontrollo (una sola volta per torrent, e solo se nessun
+                # altro file è in corso) li riconosce e il download riprende.
+                with self._condition:
+                    do_recheck = (not getattr(job, "rechecked", False) and not any(
+                        other is not task and other.running for other in job.tasks.values()))
+                    if do_recheck:
+                        job.rechecked = True
+                if do_recheck:
+                    try:
+                        job.handle.force_recheck()
+                    except Exception:
+                        logging.exception("Impossibile ricontrollare i dati del torrent")
             task.state = "In corso" if task.pause_event.is_set() else (
                 "In coda" if task.limit_paused else "In pausa")
             task.error = ""
@@ -5649,6 +6240,8 @@ class DownloadManager:
                     task.cancel_event.set()
             jobs = set(self._torrent_jobs)
             jobs.update(t.torrent_job for t in self.tasks if t.torrent_job is not None)
+            for job in jobs:
+                job.closing = True
             self._condition.notify_all()
         # Rimuovere ogni sessione anche se alcuni worker sono ancora in uscita:
         # così libtorrent chiude subito i file prima che la GUI termini.
@@ -5730,6 +6323,13 @@ class DownloaderApp:
     ACCENT_HOVER = "#ff1a1a"
     SELECT_BG = "#d4d4d4"
     SELECT_FG = "#101010"
+    # Sfumature di superficie usate da pulsanti, campi e bordi sottili.
+    SURFACE = "#171717"
+    SURFACE_HOVER = "#262626"
+    SURFACE_PRESSED = "#0f0f0f"
+    BORDER = "#2c2c2c"
+    BORDER_HOVER = "#4a4a4a"
+    ACCENT_DARK = "#a90000"
 
     def __init__(self, root):
         _load_tkinter()
@@ -6284,7 +6884,12 @@ class DownloaderApp:
                                        length + 1)
                 if buffer.value:
                     paths.append(buffer.value)
-            self._add_dropped_paths(paths)
+            # Non fare lavoro pesante dentro la window procedure Win32: caricare
+            # libtorrent o aprire dialoghi da qui manda in crash il processo
+            # (stato del GIL incoerente nel mainloop di Tk). Si rimanda
+            # l'aggiunta al normale ciclo eventi di Tk.
+            if paths:
+                self.root.after(10, lambda dropped=tuple(paths): self._add_dropped_paths(dropped))
         finally:
             try:
                 self._drop_shell32.DragFinish(ctypes.c_void_p(hdrop))
@@ -6298,10 +6903,10 @@ class DownloaderApp:
                         fieldbackground=self.ROW, bordercolor=self.LINE,
                         troughcolor=self.ROW, font=(APP_FONT_FAMILY, 10))
         style.configure("Treeview", background=self.ROW, fieldbackground=self.ROW,
-                        foreground=self.TEXT, rowheight=35, borderwidth=0, relief="flat",
+                        foreground=self.TEXT, rowheight=38, borderwidth=0, relief="flat",
                         font=(APP_FONT_FAMILY, 10))
         style.configure("Treeview.Heading", background="#161616", foreground="#d0d0d0",
-                        font=(APP_FONT_FAMILY, 9, "bold"), relief="flat", padding=(9, 10))
+                        font=(APP_FONT_FAMILY, 9, "bold"), relief="flat", padding=(10, 11), bordercolor="#161616", lightcolor="#161616", darkcolor="#161616")
         style.map("Treeview.Heading",
                   background=[("pressed", "#303030"), ("active", "#222222"),
                               ("!disabled", "#161616")],
@@ -6324,15 +6929,17 @@ class DownloaderApp:
                 no_arrow_layout.append((element, options))
             style.layout("NoArrow.Treeview.Item", no_arrow_layout)
             style.configure("NoArrow.Treeview", background=self.ROW,
+                            bordercolor=self.BORDER, lightcolor=self.BORDER,
+                            darkcolor=self.BORDER,
                             fieldbackground=self.ROW, foreground=self.TEXT,
-                            rowheight=35, borderwidth=0, relief="flat",
+                            rowheight=38, borderwidth=0, relief="flat",
                             font=(APP_FONT_FAMILY, 10))
             style.map("NoArrow.Treeview",
                       background=[("selected", self.SELECT_BG)],
                       foreground=[("selected", self.SELECT_FG)])
             style.configure("NoArrow.Treeview.Heading", background="#161616",
                             foreground="#d0d0d0", font=(APP_FONT_FAMILY, 9, "bold"),
-                            relief="flat", padding=(9, 10))
+                            relief="flat", padding=(10, 11), bordercolor="#161616", lightcolor="#161616", darkcolor="#161616")
             style.map("NoArrow.Treeview.Heading",
                       background=[("pressed", "#303030"), ("active", "#222222"),
                                   ("!disabled", "#161616")],
@@ -6340,22 +6947,115 @@ class DownloaderApp:
                                   ("!disabled", "#d0d0d0")])
         except tk.TclError:
             logging.exception("Impossibile creare lo stile Treeview senza frecce")
-        style.configure("TButton", background="#242424", foreground=self.TEXT,
-                        font=(APP_FONT_FAMILY, 10, "bold"), padding=(12, 9),
-                        borderwidth=0, focusthickness=0)
-        style.map("TButton", background=[("active", "#333333"), ("pressed", "#111111")],
-                  foreground=[("disabled", "#777777")])
+        # Pulsanti: superficie scura con filo sottile che si illumina al passaggio.
+        try:
+            style.configure("Embedded.NoArrow.Treeview", bordercolor=self.ROW,
+                            lightcolor=self.ROW, darkcolor=self.ROW, borderwidth=0,
+                            background=self.ROW, fieldbackground=self.ROW)
+            # Con il focus clam disegna un contorno azzurro attorno alla lista:
+            # nelle tabelle incorporate resta dello stesso colore del riquadro.
+            focus_off = [("focus", self.ROW), ("!focus", self.ROW)]
+            style.map("Embedded.NoArrow.Treeview", bordercolor=focus_off,
+                      lightcolor=focus_off, darkcolor=focus_off)
+            # Variante per la tabella delle impostazioni: selezione appena accennata,
+            # niente rettangolo chiaro che esce dal riquadro arrotondato.
+            style.layout("Quiet.Embedded.NoArrow.Treeview",
+                         style.layout("Embedded.NoArrow.Treeview"))
+            style.configure("Quiet.Embedded.NoArrow.Treeview", bordercolor=self.ROW,
+                            lightcolor=self.ROW, darkcolor=self.ROW, borderwidth=0,
+                            background=self.ROW, fieldbackground=self.ROW,
+                            foreground=self.TEXT, rowheight=38)
+            style.map("Quiet.Embedded.NoArrow.Treeview",
+                      background=[("selected", "#242424")],
+                      foreground=[("selected", "#ffffff")],
+                      bordercolor=focus_off, lightcolor=focus_off, darkcolor=focus_off)
+            style.configure("Embedded.NoArrow.Treeview.Heading", background=self.ROW,
+                            bordercolor=self.ROW, lightcolor=self.ROW, darkcolor=self.ROW)
+            style.map("Embedded.NoArrow.Treeview.Heading",
+                      background=[("pressed", self.ROW), ("active", self.ROW),
+                                  ("!disabled", self.ROW)])
+        except tk.TclError:
+            logging.exception("Impossibile creare lo stile Treeview incorporato")
+        style.configure("TButton", background=self.SURFACE, foreground=self.TEXT,
+                        font=(APP_FONT_FAMILY, 10, "bold"), padding=(14, 9),
+                        borderwidth=1, relief="flat", focusthickness=0,
+                        bordercolor=self.BORDER, lightcolor=self.SURFACE,
+                        darkcolor=self.SURFACE, focuscolor=self.SURFACE)
+        style.map("TButton",
+                  background=[("disabled", "#101010"), ("pressed", self.SURFACE_PRESSED),
+                              ("active", self.SURFACE_HOVER)],
+                  bordercolor=[("disabled", "#1a1a1a"), ("pressed", self.ACCENT),
+                               ("active", self.BORDER_HOVER)],
+                  lightcolor=[("pressed", self.SURFACE_PRESSED), ("active", self.SURFACE_HOVER)],
+                  darkcolor=[("pressed", self.SURFACE_PRESSED), ("active", self.SURFACE_HOVER)],
+                  foreground=[("disabled", "#666666"), ("active", "#ffffff")])
         style.configure("Accent.TButton", background=self.ACCENT, foreground="#ffffff",
-                        font=(APP_FONT_FAMILY, 10, "bold"), padding=(12, 9), borderwidth=0)
-        style.map("Accent.TButton", background=[("disabled", "#3a1a1a"),
-                                                 ("active", self.ACCENT_HOVER),
-                                                 ("pressed", "#a90000")],
+                        font=(APP_FONT_FAMILY, 10, "bold"), padding=(14, 9), borderwidth=1,
+                        bordercolor=self.ACCENT, lightcolor=self.ACCENT,
+                        darkcolor=self.ACCENT, focuscolor=self.ACCENT)
+        style.map("Accent.TButton",
+                  background=[("disabled", "#2a1414"), ("pressed", self.ACCENT_DARK),
+                              ("active", self.ACCENT_HOVER)],
+                  bordercolor=[("disabled", "#2a1414"), ("pressed", self.ACCENT_DARK),
+                               ("active", self.ACCENT_HOVER)],
+                  lightcolor=[("pressed", self.ACCENT_DARK), ("active", self.ACCENT_HOVER)],
+                  darkcolor=[("pressed", self.ACCENT_DARK), ("active", self.ACCENT_HOVER)],
                   foreground=[("disabled", "#777777"), ("active", "#ffffff")])
+        # Controlli generici (anche nei dialoghi): stessa palette scura.
+        style.configure("TLabel", background=self.BG, foreground=self.TEXT)
+        style.configure("TCheckbutton", background=self.PANEL, foreground=self.TEXT,
+                        focuscolor=self.PANEL, indicatorcolor="#1c1c1c",
+                        indicatorbackground="#1c1c1c", bordercolor=self.BORDER_HOVER,
+                        lightcolor="#1c1c1c", darkcolor="#1c1c1c")
+        style.map("TCheckbutton", background=[("active", self.PANEL)],
+                  indicatorcolor=[("selected", self.ACCENT), ("active", "#2a2a2a")],
+                  indicatorbackground=[("selected", self.ACCENT), ("active", "#2a2a2a")],
+                  foreground=[("disabled", "#666666")])
+        style.configure("TRadiobutton", background=self.PANEL, foreground=self.TEXT,
+                        focuscolor=self.PANEL, indicatorcolor="#1c1c1c",
+                        indicatorbackground="#1c1c1c", bordercolor=self.BORDER_HOVER,
+                        lightcolor="#1c1c1c", darkcolor="#1c1c1c")
+        style.map("TRadiobutton", background=[("active", self.PANEL)],
+                  indicatorcolor=[("selected", self.ACCENT), ("active", "#2a2a2a")],
+                  indicatorbackground=[("selected", self.ACCENT), ("active", "#2a2a2a")],
+                  foreground=[("disabled", "#666666")])
+        style.configure("TSeparator", background=self.LINE)
+        style.configure("TCombobox", padding=6, fieldbackground=self.SURFACE,
+                        background=self.SURFACE, foreground=self.TEXT, arrowcolor=self.TEXT,
+                        bordercolor=self.BORDER, lightcolor=self.BORDER, darkcolor=self.BORDER,
+                        selectbackground=self.SURFACE, selectforeground=self.TEXT)
+        style.map("TCombobox", fieldbackground=[("readonly", self.SURFACE), ("focus", "#202020")],
+                  bordercolor=[("focus", self.ACCENT)], arrowcolor=[("active", self.ACCENT_HOVER)])
+        # Elenchi a discesa e liste dei dialoghi in tinta con il tema.
+        self.root.option_add("*TCombobox*Listbox.background", self.SURFACE)
+        self.root.option_add("*TCombobox*Listbox.foreground", self.TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", self.ACCENT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+        self.root.option_add("*TCombobox*Listbox.font", (APP_FONT_FAMILY, 10))
         style.configure("TEntry", padding=10, fieldbackground="#171717", foreground=self.TEXT,
                         insertcolor="#ffffff", bordercolor="#383838", lightcolor="#383838",
                         darkcolor="#383838")
         style.map("TEntry", fieldbackground=[("focus", "#202020")],
                   bordercolor=[("focus", self.ACCENT)])
+        # Entry dentro la barra a pillola: nessun bordo proprio, lo disegna il contenitore.
+        pill_field = {"padding": (2, 9), "fieldbackground": self.SURFACE,
+                      "bordercolor": self.SURFACE, "lightcolor": self.SURFACE,
+                      "darkcolor": self.SURFACE, "borderwidth": 0,
+                      "insertcolor": "#ffffff", "selectbackground": self.ACCENT,
+                      "selectforeground": "#ffffff", "font": (APP_FONT_FAMILY, 10)}
+        style.configure("Pill.TEntry", foreground=self.TEXT, **pill_field)
+        style.map("Pill.TEntry", fieldbackground=[("focus", self.SURFACE)],
+                  bordercolor=[("focus", self.SURFACE)], lightcolor=[("focus", self.SURFACE)],
+                  darkcolor=[("focus", self.SURFACE)])
+        style.configure("Pill.TSpinbox", foreground=self.TEXT, arrowcolor=self.TEXT,
+                        background=self.SURFACE, arrowsize=12, **pill_field)
+        style.map("Pill.TSpinbox", fieldbackground=[("focus", self.SURFACE)],
+                  bordercolor=[("focus", self.SURFACE)], lightcolor=[("focus", self.SURFACE)],
+                  darkcolor=[("focus", self.SURFACE)], arrowcolor=[("active", self.ACCENT_HOVER)])
+        style.configure("PillPlaceholder.TEntry", foreground=self.MUTED, **pill_field)
+        style.map("PillPlaceholder.TEntry", fieldbackground=[("focus", self.SURFACE)],
+                  bordercolor=[("focus", self.SURFACE)], lightcolor=[("focus", self.SURFACE)],
+                  darkcolor=[("focus", self.SURFACE)])
         style.configure("Placeholder.TEntry", padding=10, fieldbackground="#171717",
                         foreground=self.MUTED, insertcolor="#ffffff",
                         bordercolor="#383838", lightcolor="#383838", darkcolor="#383838")
@@ -6408,14 +7108,17 @@ class DownloaderApp:
     def _build(self):
         header = tk.Frame(self.root, bg=self.BG, padx=26, pady=18)
         header.pack(fill="x")
-        self.brand_label = tk.Label(header, text="DOWNLOADVERSE", bg=self.BG, fg="#ffffff",
+        brand_box = tk.Frame(header, bg=self.BG)
+        brand_box.pack(side="left")
+        tk.Frame(brand_box, bg=self.ACCENT, width=5, height=30).pack(side="left", padx=(0, 12))
+        self.brand_label = tk.Label(brand_box, text="DOWNLOADVERSE", bg=self.BG, fg="#ffffff",
                  font=(APP_FONT_FAMILY, 22, "bold")); self.brand_label.pack(side="left")
         self.side_menu_toggle = ttk.Button(header, text="☰", command=self._toggle_side_menu)
         self.side_menu_toggle.pack(side="right", padx=(8, 0))
         # Collapsible edge drawer: settings and the existing utility actions are
         # grouped here without removing their original toolbar functionality.
         self.side_menu = tk.Frame(self.root, bg=self.PANEL, padx=8, pady=8,
-                                  highlightbackground=self.LINE, highlightthickness=1)
+                                  highlightbackground=self.BORDER_HOVER, highlightthickness=1)
         self.side_menu_items = []
         for label, action in (("Impostazioni", self._open_settings),
                               ("Libreria GOG", self._open_gog_library),
@@ -6426,13 +7129,18 @@ class DownloaderApp:
             self.side_menu_items.append((button, label))
         self.side_menu.place_forget()
 
-        panel = tk.Frame(self.root, bg=self.PANEL, padx=18, pady=16,
-                         highlightthickness=0)
-        panel.pack(fill="x", padx=26, pady=(0, 14))
+        panel_card = RoundedPanel(self.root, fill=self.PANEL, border=self.LINE,
+                                  radius=18, padx=18, pady=16, fit_height=True)
+        panel_card.pack(fill="x", padx=26, pady=(0, 14))
+        panel = panel_card.body
         tk.Label(panel, text="NUOVO DOWNLOAD", bg=self.PANEL, fg=self.ACCENT,
                  font=(APP_FONT_FAMILY, 9, "bold")).grid(row=0, column=0, sticky="w", pady=(0, 9))
-        self.url_entry = ttk.Entry(panel, textvariable=self.url_var)
-        self.url_entry.grid(row=1, column=0, sticky="ew", padx=(0, 10))
+        url_pill = PillEntryFrame(panel, height=46, fill=self.SURFACE, border="#383838",
+                                  focus_border=self.ACCENT)
+        self.url_entry = ttk.Entry(url_pill, textvariable=self.url_var, style="Pill.TEntry")
+        url_pill.attach(self.url_entry)
+        url_pill.grid(row=1, column=0, sticky="ew", padx=(0, 10))
+        self.url_pill = url_pill
         self.url_entry.bind("<Return>", lambda _e: self._add_from_button())
         # L'incolla automatico da focus/click popola soltanto la barra; non avvia azioni.
         self.url_entry.bind("<Button-1>", self._on_url_click)
@@ -6450,34 +7158,41 @@ class DownloaderApp:
         self.url_entry.bind("<Button-2>", self._url_context)
         self.url_entry.bind("<Control-Button-1>", self._url_context)
         self.add_button = ttk.Button(panel, text="＋  Aggiungi", style="Accent.TButton",
-                                     command=self._add_from_button)
+                                     command=self._add_from_button, height=46)
         self.add_button.grid(row=1, column=1, padx=(0, 6))
         panel.columnconfigure(0, weight=1)
         toolbar = tk.Frame(self.root, bg=self.BG, padx=26)
         toolbar.pack(fill="x", pady=(1, 10))
+        self.stats_label = tk.Label(toolbar, text="", bg=self.BG, fg=self.MUTED,
+                                    font=(APP_FONT_FAMILY, 10), anchor="e")
+        self._stats_text = None
         queue_controls = tk.Frame(toolbar, bg=self.BG)
-        queue_controls.pack(anchor="w")
+        queue_controls.pack(side="left", anchor="w")
         ttk.Button(queue_controls, text="▶  Avvia coda", style="Accent.TButton", command=self._start_queue).pack(side="left", padx=8)
-        self.pause_button = tk.Button(
+        self.pause_button = ttk.Button(
             queue_controls, text="⏸", command=self._pause_cancel,
-            font=("Segoe UI Symbol", 14), width=3, relief="flat", bd=0,
-            bg=self.PANEL, fg=self.ACCENT, activebackground="#242424",
-            activeforeground=self.ACCENT_HOVER, disabledforeground=self.MUTED,
-            cursor="hand2", takefocus=True)
+            font=("Segoe UI Symbol", 13), width=2, fg=self.ACCENT)
         self.pause_button.pack(side="left", padx=8)
         ttk.Button(queue_controls, text=translate_ui("Rimuovi", self.language), command=self._remove_selected).pack(side="left", padx=8)
         ttk.Button(queue_controls, text=translate_ui("Apri file torrent", self.language), command=self._choose_torrent_files).pack(side="left", padx=8)
         ttk.Button(queue_controls, text=translate_ui("Cerca torrent", self.language), command=self._open_torrent_search).pack(side="left", padx=8)
         ttk.Button(queue_controls, text=translate_ui("Seleziona tutti", self.language), command=self._select_all_rows).pack(side="left", padx=8)
+        # Impacchettato dopo i pulsanti: se manca spazio si accorcia il riepilogo, non i comandi.
+        self.stats_label.pack(side="right", padx=(8, 2))
+        self._stats_toolbar = toolbar
+        self._stats_controls = queue_controls
+        toolbar.bind("<Configure>", lambda _e: self._fit_stats(), add="+")
 
-        table_wrap = tk.Frame(self.root, bg=self.BG, padx=26)
-        table_wrap.pack(fill="both", expand=True, pady=(0, 14))
+        table_panel = RoundedPanel(self.root, fill=self.ROW, border=self.LINE,
+                                   radius=18, padx=10, pady=10)
+        table_panel.pack(fill="both", expand=True, padx=26, pady=(0, 14))
+        table_wrap = table_panel.body
         self._group_closed_image = self._make_group_toggle_image(False)
         self._group_open_image = self._make_group_toggle_image(True)
         columns = ("progress", "percent", "size", "speed", "upload", "peer", "priority", "state")
         # Extended retains native cursor, drag, Shift-click, and Ctrl-click behavior.
         self.tree = ttk.Treeview(table_wrap, columns=columns, show="tree headings",
-                                 selectmode="extended", style="NoArrow.Treeview")
+                                 selectmode="extended", style="Embedded.NoArrow.Treeview", height=6)
         self.tree.heading("#0", text="NOME FILE", anchor="w")
         self.tree.heading("progress", text="PROGRESSO", anchor="w")
         self.tree.heading("percent", text="%")
@@ -6497,13 +7212,14 @@ class DownloaderApp:
         self.tree.column("priority", width=90, minwidth=75, stretch=False, anchor="center")
         self.tree.column("state", width=255, minwidth=150, stretch=True, anchor="w")
         self.tree["displaycolumns"] = columns
-        scrollbar = FluidScrollbar(table_wrap, orient="vertical", command=self.tree.yview)
+        scrollbar = FluidScrollbar(table_wrap, orient="vertical", command=self.tree.yview,
+                                   bg=self.ROW)
         self.tree.configure(yscrollcommand=self._tree_scrolled)
-        # La scrollbar va impacchettata prima della Treeview: altrimenti la
-        # Treeview con expand=True occupa tutto lo spazio e la nasconde.
-        scrollbar.pack(side="right", fill="y", padx=(6, 0))
+        # La lista occupa tutta la larghezza, allineata al pannello URL; la
+        # scrollbar le si sovrappone sul bordo destro solo quando serve.
         self.tree.pack(side="left", fill="both", expand=True)
         self.scrollbar = scrollbar
+        self._scrollbar_shown = False
 
         # Barra di avanzamento grafica sovrapposta alla colonna "progress".
         self._overlay_phase = 0.0
@@ -6532,14 +7248,19 @@ class DownloaderApp:
 
         self.empty_state = tk.Frame(table_wrap, bg=self.ROW)
         self.empty_plus = tk.Label(self.empty_state, text="+", bg=self.ROW,
-                                   fg=self.ACCENT, font=(APP_FONT_FAMILY, 84, "bold"))
+                                   fg="#9c0a06", font=(APP_FONT_FAMILY, 72, "bold"))
         self.empty_plus.pack()
         self.empty_label = tk.Label(
             self.empty_state,
             text=translate_ui("Trascina qui un file Torrent", self.language),
             bg=self.ROW, fg=self.TEXT, font=(APP_FONT_FAMILY, 16, "bold"))
-        self.empty_label.pack(pady=(0, 18))
-        for widget in (self.empty_state, self.empty_plus, self.empty_label):
+        self.empty_label.pack(pady=(0, 6))
+        self.empty_hint = tk.Label(
+            self.empty_state,
+            text=translate_ui("Incolla un link o un magnet nella barra qui sopra", self.language),
+            bg=self.ROW, fg=self.MUTED, font=(APP_FONT_FAMILY, 10))
+        self.empty_hint.pack(pady=(0, 18))
+        for widget in (self.empty_state, self.empty_plus, self.empty_label, self.empty_hint):
             widget.bind("<Button-1>", lambda _event: self.url_entry.focus_set())
         self._update_empty_state()
 
@@ -6625,7 +7346,7 @@ class DownloaderApp:
                 if self.settings_window.winfo_exists(): self.settings_window.lift(); return
             except tk.TclError: pass
         window = tk.Toplevel(self.root); self.settings_window = window
-        window.title(translate_ui("Impostazioni", self.language)); window.geometry("780x620"); window.minsize(680, 560)
+        window.title(translate_ui("Impostazioni", self.language)); window.geometry("780x680"); window.minsize(680, 560)
         window.configure(bg=self.BG)
         shell = tk.Frame(window, bg=self.BG, padx=18, pady=18); shell.pack(fill="both", expand=True)
         left = tk.Frame(shell, bg=self.PANEL, width=205, padx=8, pady=8); left.pack(side="left", fill="y"); left.pack_propagate(False)
@@ -6667,14 +7388,7 @@ class DownloaderApp:
             tk.Label(self.settings_content,
                      text=translate_ui("FONTI DI RICERCA", self.language),
                      bg=self.BG, fg=self.TEXT,
-                     font=(APP_FONT_FAMILY, 10)).pack(anchor="w", pady=(0, 6))
-            tk.Label(self.settings_content,
-                     text=translate_ui(
-                         "La ricerca torrent usa solo fonti legali: Internet Archive "
-                         "(pubblico dominio, Creative Commons, software libero).",
-                         self.language), bg=self.BG, fg=self.MUTED,
-                     wraplength=470, justify="left", anchor="w",
-                     font=(APP_FONT_FAMILY, 9)).pack(anchor="w", pady=(0, 10))
+                     font=(APP_FONT_FAMILY, 10)).pack(anchor="w", pady=(0, 12))
             tk.Label(self.settings_content,
                      text=translate_ui("Aggiungi un'API di ricerca", self.language),
                      bg=self.BG, fg=self.TEXT,
@@ -6682,26 +7396,26 @@ class DownloaderApp:
             add_row = tk.Frame(self.settings_content, bg=self.BG)
             add_row.pack(fill="x", pady=(0, 4))
             self.settings_vars["torrent_api_input"] = tk.StringVar()
-            ttk.Entry(add_row,
-                      textvariable=self.settings_vars["torrent_api_input"],
-                      style="Settings.TEntry").pack(side="left", fill="x",
-                                                   expand=True)
+            api_pill, _api_entry = self._pill_field(
+                add_row, textvariable=self.settings_vars["torrent_api_input"])
+            api_pill.pack(side="left", fill="x", expand=True)
             ttk.Button(add_row, text=translate_ui("Cerca e aggiungi",
                                                   self.language),
                        command=self._add_torrent_search_api).pack(
                            side="left", padx=(8, 0))
             self.torrent_api_status = tk.StringVar(value="")
-            tk.Label(self.settings_content, textvariable=self.torrent_api_status,
-                     bg=self.BG, fg=self.MUTED, wraplength=470, justify="left",
-                     anchor="w", font=(APP_FONT_FAMILY, 9)).pack(
-                         fill="x", pady=(0, 4))
-            table_wrap = tk.Frame(self.settings_content, bg=self.ROW,
-                                  highlightbackground=self.LINE,
-                                  highlightthickness=1)
-            table_wrap.pack(fill="both", expand=True, pady=(0, 6))
+            self.torrent_api_status_label = tk.Label(
+                self.settings_content, textvariable=self.torrent_api_status,
+                bg=self.BG, fg=self.MUTED, wraplength=470, justify="left",
+                anchor="w", font=(APP_FONT_FAMILY, 9))
+            table_panel = RoundedPanel(self.settings_content, fill=self.ROW,
+                                       border=self.LINE, radius=14, padx=10, pady=10)
+            table_panel.pack(fill="both", expand=True, pady=(8, 6))
+            self._torrent_api_panel = table_panel
+            table_wrap = table_panel.body
             self.torrent_api_table = ttk.Treeview(
                 table_wrap, columns=("name", "url", "status"), show="headings",
-                height=4, style="NoArrow.Treeview")
+                height=4, style="Quiet.Embedded.NoArrow.Treeview")
             self.torrent_api_table.heading(
                 "name", text=translate_ui("NOME", self.language), anchor="w")
             self.torrent_api_table.heading(
@@ -6734,10 +7448,12 @@ class DownloaderApp:
                            side="left", padx=(6, 0))
             tk.Label(self.settings_content,
                      text=translate_ui(
-                         "Scrivi il nome di un servizio noto (es. Internet Archive) "
-                         "oppure il dominio/URL completo dell'API. Se l'API non viene "
-                         "trovata, incolla l'URL con {query} o [QUERY] al posto del "
-                         "testo cercato.", self.language), bg=self.BG, fg=self.MUTED,
+                         "Scrivi il nome di un servizio noto (es. Internet Archive, "
+                         "RuTracker, The Pirate Bay o Torrents-CSV) oppure il "
+                         "dominio/URL completo dell'API. Se l'API non viene trovata, "
+                         "incolla l'URL con {query} o [QUERY] al posto del testo "
+                         "cercato.", self.language),
+                     bg=self.BG, fg=self.MUTED,
                      wraplength=470, justify="left", anchor="w",
                      font=(APP_FONT_FAMILY, 9)).pack(anchor="w")
             self._refresh_torrent_api_table()
@@ -6757,10 +7473,11 @@ class DownloaderApp:
                      font=(APP_FONT_FAMILY, 9)).pack(anchor="w", pady=(0, 12))
             self.login_site_buttons = {}
             for site in THIRD_PARTY_LOGIN_SITES:
-                row = tk.Frame(self.settings_content, bg=self.ROW, padx=12,
-                               pady=9, highlightbackground=self.LINE,
-                               highlightthickness=1)
-                row.pack(fill="x", pady=3)
+                row_panel = RoundedPanel(self.settings_content, fill=self.ROW,
+                                         border=self.LINE, radius=14, padx=14,
+                                         pady=7, fit_height=True)
+                row_panel.pack(fill="x", pady=3)
+                row = row_panel.body
                 text_box = tk.Frame(row, bg=self.ROW)
                 text_box.pack(side="left", fill="x", expand=True)
                 tk.Label(text_box, text=site["name"], bg=self.ROW, fg=self.TEXT,
@@ -6769,12 +7486,10 @@ class DownloaderApp:
                 tk.Label(text_box, text=translate_ui(site["note"], self.language),
                          bg=self.ROW, fg=self.MUTED,
                          font=(APP_FONT_FAMILY, 8), anchor="w").pack(fill="x")
-                button = tk.Button(
+                button = ttk.Button(
                     row, text=translate_ui("Collega", self.language),
                     command=lambda item=site: self._connect_third_party_site(item),
-                    bg=self.PANEL, fg=self.ACCENT, activebackground="#242424",
-                    activeforeground=self.ACCENT_HOVER, relief="flat", bd=0,
-                    padx=12, pady=4, cursor="hand2",
+                    fg=self.ACCENT, height=30, padx=14,
                     font=(APP_FONT_FAMILY, 9, "bold"))
                 button.pack(side="right", padx=(10, 0))
                 self.login_site_buttons[site["key"]] = button
@@ -6848,7 +7563,9 @@ class DownloaderApp:
             folder_row = tk.Frame(self.settings_content, bg=self.BG)
             folder_row.pack(fill="x", anchor="w", pady=(0, 12))
             self.settings_vars["download_directory"] = tk.StringVar(value=self.destination.get())
-            ttk.Entry(folder_row, textvariable=self.settings_vars["download_directory"], style="Settings.TEntry").pack(side="left", fill="x", expand=True)
+            folder_pill, _folder_entry = self._pill_field(
+                folder_row, textvariable=self.settings_vars["download_directory"])
+            folder_pill.pack(side="left", fill="x", expand=True)
             ttk.Button(folder_row, text=translate_ui("Scegli cartella…", self.language), command=self._choose_settings_folder).pack(side="left", padx=(8, 0))
 
             tk.Label(self.settings_content, text=translate_ui("Download simultanei", self.language),
@@ -6866,19 +7583,18 @@ class DownloaderApp:
                     value = self.manager.max_concurrent
                 variable.set(min(10, max(1, value + delta)))
 
-            ttk.Entry(stepper, width=4, textvariable=self.settings_vars["concurrent"],
-                      style="Settings.TEntry", justify="center").pack(side="left")
+            stepper_pill, _stepper_entry = self._pill_field(
+                stepper, fixed=True, width=4, justify="center",
+                textvariable=self.settings_vars["concurrent"])
+            stepper_pill.pack(side="left")
             arrow_box = tk.Frame(stepper, bg=self.BG)
             arrow_box.pack(side="left", padx=(4, 0))
-            arrow_style = dict(bg="#242424", fg=self.TEXT, activebackground=self.ACCENT,
-                               activeforeground="#ffffff", relief="flat", bd=0,
-                               font=("Segoe UI Symbol", 8, "bold"), width=2, height=1,
-                               padx=0, pady=0, cursor="hand2", highlightthickness=0,
-                               takefocus=True)
-            tk.Button(arrow_box, text="▲", command=lambda: adjust_concurrent(1),
-                      **arrow_style).pack(side="top", fill="x")
-            tk.Button(arrow_box, text="▼", command=lambda: adjust_concurrent(-1),
-                      **arrow_style).pack(side="top", fill="x", pady=(1, 0))
+            arrow_style = dict(font=("Segoe UI Symbol", 7, "bold"), width=2, height=19,
+                               padx=6, pady=0)
+            ttk.Button(arrow_box, text="▲", command=lambda: adjust_concurrent(1),
+                       **arrow_style).pack(side="top", fill="x")
+            ttk.Button(arrow_box, text="▼", command=lambda: adjust_concurrent(-1),
+                       **arrow_style).pack(side="top", fill="x", pady=(2, 0))
             tk.Label(concurrent_row, text=translate_ui("Numero di download simultanei (1–10)", self.language),
                      bg=self.BG, fg=self.MUTED, font=(APP_FONT_FAMILY, 9)).pack(side="left", padx=(12, 0))
 
@@ -6891,14 +7607,18 @@ class DownloaderApp:
             for label, key in (("Velocità massima download", "download"), ("Velocità massima upload", "upload")):
                 row=tk.Frame(self.settings_content,bg=self.BG); row.pack(anchor="w",pady=4)
                 tk.Label(row,text=translate_ui(label,self.language),bg=self.BG,fg=self.TEXT,width=28,anchor="w").pack(side="left")
-                ttk.Entry(row,width=10,textvariable=self.settings_vars[key+"_rate"],style="Settings.TEntry").pack(side="left")
+                rate_pill, _rate_entry = self._pill_field(
+                    row, fixed=True, width=10, textvariable=self.settings_vars[key+"_rate"])
+                rate_pill.pack(side="left")
                 tk.Label(row, text="MB/s", bg=self.BG, fg=self.MUTED,
                          font=(APP_FONT_FAMILY, 10), width=6, anchor="w").pack(side="left", padx=(6, 0))
             row=tk.Frame(self.settings_content,bg=self.BG); row.pack(anchor="w",pady=8)
             tk.Label(row,text=translate_ui("Numero massimo peer",self.language),bg=self.BG,fg=self.TEXT,width=28,anchor="w").pack(side="left")
             self.settings_vars["connections"] = tk.IntVar(value=limits["connections_limit"])
-            ttk.Spinbox(row,from_=1,to=1000,width=8,textvariable=self.settings_vars["connections"],
-                        style="Settings.TSpinbox").pack(side="left")
+            peers_pill, _peers_entry = self._pill_field(
+                row, kind="spinbox", fixed=True, from_=1, to=1000, width=8,
+                textvariable=self.settings_vars["connections"])
+            peers_pill.pack(side="left")
 
             self.settings_vars["dns_bypass"] = tk.BooleanVar(
                 value=dns_bypass_enabled())
@@ -6923,11 +7643,29 @@ class DownloaderApp:
         if category not in ("Informazioni", "Torrent", "Login siti terzi"):
             ttk.Button(self.settings_content, text=translate_ui("Applica", self.language), command=self._apply_settings).pack(anchor="w", pady=(16, 0))
 
+    def _pill_field(self, parent, kind="entry", height=40, fixed=False, **options):
+        """Campo di input a pillola; restituisce (contenitore, widget)."""
+        pill = PillEntryFrame(parent, height=height, fill=self.SURFACE, border="#383838",
+                              focus_border=self.ACCENT, pad=16)
+        if kind == "spinbox":
+            widget = ttk.Spinbox(pill, style="Pill.TSpinbox", **options)
+        else:
+            widget = ttk.Entry(pill, style="Pill.TEntry", **options)
+        pill.attach(widget, fit_width=fixed)
+        return pill, widget
+
     def _set_torrent_api_status(self, text):
         variable = getattr(self, "torrent_api_status", None)
         if variable is not None:
             try:
                 variable.set(text)
+                label = getattr(self, "torrent_api_status_label", None)
+                panel = getattr(self, "_torrent_api_panel", None)
+                if label is not None and panel is not None:
+                    if text:
+                        label.pack(fill="x", pady=(4, 0), before=panel)
+                    else:
+                        label.pack_forget()
             except tk.TclError:
                 pass
 
@@ -7033,7 +7771,9 @@ class DownloaderApp:
             return
         self._refresh_torrent_api_table()
         if ok:
-            message = f"{name}: {translate_ui('Funzionante', self.language)}"
+            # L'esito positivo è già visibile nella colonna STATO della tabella.
+            self._set_torrent_api_status("")
+            return
         else:
             message = (f"{name}: {translate_ui('Non funzionante', self.language)}"
                        f" — {self._torrent_api_error_text(result)}")
@@ -7227,7 +7967,17 @@ class DownloaderApp:
                 self._set_torrent_api_status(translate_ui(
                     "Internet Archive è già integrato.", self.language))
                 return
-            self._store_torrent_search_api(resolved["name"], resolved["url"])
+            url = resolved["url"]
+            try:
+                parsed = urllib.parse.urlsplit(url.replace("{query}", "test"))
+                homepage = parsed.path in ("", "/") and not parsed.query
+            except ValueError:
+                homepage = False
+            if homepage:
+                # Un sito generico va analizzato: l'API non è l'homepage.
+                self._start_torrent_api_probe(url)
+                return
+            self._store_torrent_search_api(resolved["name"], url)
             return
         if looks_like_domain(text):
             self._start_torrent_api_probe(text)
@@ -7648,6 +8398,10 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         if hasattr(self, "empty_label"):
             self.empty_label.configure(
                 text=translate_ui("Trascina qui un file Torrent", self.language))
+        if hasattr(self, "empty_hint"):
+            self.empty_hint.configure(text=translate_ui(
+                "Incolla un link o un magnet nella barra qui sopra", self.language))
+        self._stats_text = None
         for widget in self.root.winfo_children(): self._translate_widget_tree(widget)
         if hasattr(self, "bulk_priority_menu"):
             labels = [translate_ui(name, self.language) for name in ("Alta", "Normale", "Bassa")]
@@ -7719,7 +8473,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         self._url_placeholder_active = True
         self.url_var.set(self._url_placeholder_text())
         try:
-            self.url_entry.configure(style="Placeholder.TEntry")
+            self.url_entry.configure(style="PillPlaceholder.TEntry")
         except tk.TclError:
             pass
 
@@ -7729,7 +8483,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         self._url_placeholder_active = False
         self.url_var.set("")
         try:
-            self.url_entry.configure(style="TEntry")
+            self.url_entry.configure(style="Pill.TEntry")
         except tk.TclError:
             pass
 
@@ -7780,7 +8534,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
     def _set_url_entry_text(self, value):
         self._url_placeholder_active = False
         try:
-            self.url_entry.configure(style="TEntry")
+            self.url_entry.configure(style="Pill.TEntry")
         except tk.TclError:
             pass
         self.url_var.set(value)
@@ -7866,8 +8620,9 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
                 details = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
                 raise RuntimeError(f"pip terminato con codice {result.returncode}.\n{details}")
             importlib.invalidate_caches()
-            module = importlib.import_module("libtorrent")
-            self.events.put(("libtorrent_install_result", True, module, ""))
+            # L'importazione vera e propria avviene nel thread della GUI
+            # (vedi gestione dell'evento): qui basta segnalare l'esito.
+            self.events.put(("libtorrent_install_result", True, None, ""))
         except Exception as exc:
             logging.exception("Installazione/import di libtorrent fallita")
             self.events.put(("libtorrent_install_result", False, None, str(exc)))
@@ -9974,7 +10729,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             return
         action = self._pause_action_for_selection()
         button.configure(text="⏸" if action == "pause" else "▶",
-                         font=("Segoe UI Symbol", 14),
+                         font=("Segoe UI Symbol", 13),
                          command=self._pause_cancel)
 
     def _refresh_selection_bar(self):
@@ -10163,6 +10918,14 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             self.tree.focus(row)
             return "break"
         self.tree.selection_set(row)
+        self._activate_row()
+
+    def _activate_row(self):
+        """Doppio click: un file completato apre la cartella invece di riscaricarsi."""
+        task = self._selected()
+        if task is not None and task.state == "Completato":
+            self._open_folder()
+            return
         self._download_now()
 
     def _context(self, event):
@@ -10210,7 +10973,10 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             return
         if task.running:
             self.manager.toggle_pause(task)
-        elif task.state in ("In coda", "In pausa"):
+        elif task.state == "In pausa":
+            # Riprendi esplicito: parte subito, senza aspettare "Avvia coda".
+            self.manager.start_now(task, keep_progress=True)
+        elif task.state == "In coda":
             self.manager.toggle_pause_group([task])
         elif task.state not in ("Completato", "Annullato"):
             self.manager.cancel(task)
@@ -10286,6 +11052,15 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         task = self._selected()
         if not task:
             return
+        if task.id in self.info_windows:
+            # Già aperta: una seconda finestra sovrascriverebbe le etichette
+            # aggiornate e la prima smetterebbe di aggiornarsi.
+            try:
+                next(iter(self.info_windows[task.id].values())).winfo_toplevel().lift()
+            except (tk.TclError, StopIteration):
+                self.info_windows.pop(task.id, None)
+            else:
+                return
         window = tk.Toplevel(self.root)
         window.title(translate_ui("Informazioni file", self.language))
         window.configure(bg=self.PANEL)
@@ -10407,6 +11182,22 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
 
     def _tree_scrolled(self, first, last):
         self.scrollbar.set(first, last)
+        try:
+            needed = (float(last) - float(first)) < 0.999
+        except (TypeError, ValueError):
+            needed = False
+        if needed != getattr(self, "_scrollbar_shown", False):
+            self._scrollbar_shown = needed
+            try:
+                if needed:
+                    # Sotto l'intestazione, dentro il bordo della lista.
+                    self.scrollbar.place(in_=self.tree, relx=1.0, rely=0.0, x=-1, y=42,
+                                         relheight=1.0, height=-43, anchor="ne")
+                    self.scrollbar.lift()
+                else:
+                    self.scrollbar.place_forget()
+            except tk.TclError:
+                pass
         self._schedule_progress_overlay()
 
     # ------------------------------------------------------------------
@@ -10660,7 +11451,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
                     break
                 y = next_y
             else:
-                y += 35
+                y += 38
         if not rows:
             canvas.place_forget()
             return False
@@ -10718,7 +11509,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         self.tree.focus(iid)
         if self.tree.item(iid, "tags") in (("import_group",), ("torrent_group",)):
             return "break"
-        self._download_now()
+        self._activate_row()
         return "break"
 
     def _overlay_context(self, event):
@@ -10744,6 +11535,56 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
     def _overlay_wheel(self, event):
         self.tree.yview_scroll(self._wheel_units(event), "units")
         return "break"
+
+    def _update_stats(self):
+        """Riepilogo in tempo reale (attivi, in coda, velocità) accanto ai comandi."""
+        label = getattr(self, "stats_label", None)
+        if label is None:
+            return
+        active = queued = 0
+        speed = 0.0
+        for task in list(self.tasks_by_id.values()):
+            if task.torrent_placeholder:
+                continue
+            if task.running and task.state == "In corso":
+                active += 1
+                speed += max(0.0, task.speed)
+            elif task.state == "In coda":
+                queued += 1
+        if active or queued:
+            text = f"●  {active} {translate_ui('attivi', self.language)}"
+            if queued:
+                text += f"   ·   {queued} {translate_ui('in coda', self.language)}"
+            if speed > 0:
+                text += f"   ·   ↓ {human_size(speed)}/s"
+        else:
+            text = translate_ui("Nessun download attivo", self.language)
+        if text == getattr(self, "_stats_text", None):
+            return
+        self._stats_text = text
+        try:
+            label.configure(text=text, fg=self.TEXT if active else self.MUTED)
+        except tk.TclError:
+            return
+        self._fit_stats()
+
+    def _fit_stats(self):
+        """Nasconde il riepilogo se non c'è spazio, invece di mostrarlo tagliato."""
+        label = getattr(self, "stats_label", None)
+        toolbar = getattr(self, "_stats_toolbar", None)
+        controls = getattr(self, "_stats_controls", None)
+        if label is None or toolbar is None or controls is None:
+            return
+        try:
+            free = toolbar.winfo_width() - controls.winfo_reqwidth()
+            fits = free >= label.winfo_reqwidth() + 24
+            shown = bool(label.winfo_manager())
+            if fits and not shown:
+                label.pack(side="right", padx=(8, 2))
+            elif not fits and shown:
+                label.pack_forget()
+        except tk.TclError:
+            pass
 
     def _update_empty_state(self):
         state = getattr(self, "empty_state", None)
@@ -10830,7 +11671,11 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
                     _kind, success, module, detail = event
                     if success:
                         global lt, LIBTORRENT_IMPORT_ERROR
-                        lt = module
+                        try:
+                            lt = module or importlib.import_module("libtorrent")
+                        except Exception as exc:
+                            self._finish_libtorrent_install_error(str(exc))
+                            continue
                         LIBTORRENT_IMPORT_ERROR = ""
                         self._resume_waiting_magnets()
                     else:
@@ -10964,6 +11809,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
                 task = self.tasks_by_id.get(ident)
                 if task:
                     self._render(task)
+            self._update_stats()
         except queue.Empty:
             pass
         except Exception:
@@ -10971,6 +11817,9 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             logging.exception("Errore durante la gestione degli eventi della GUI")
         finally:
             self.root.after(120, self._poll)
+
+
+_FAULT_LOG = None
 
 
 def _install_crash_logging(root=None):
@@ -10985,6 +11834,14 @@ def _install_crash_logging(root=None):
                          exc_info=(exc_type, exc_value, exc_tb))
 
     sys.excepthook = log_exception
+    # Crash nativi (libtorrent, Tk, DLL): lascia almeno uno stack Python nel log.
+    try:
+        import faulthandler
+        global _FAULT_LOG
+        _FAULT_LOG = open(log_path, "a", encoding="utf-8")
+        faulthandler.enable(file=_FAULT_LOG, all_threads=True)
+    except Exception:
+        logging.exception("Impossibile abilitare faulthandler")
     if root is not None:
         root.report_callback_exception = log_exception
 

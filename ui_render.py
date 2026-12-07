@@ -51,13 +51,15 @@ def pill_thumb(width, height, hover=False):
     image = Image.new("RGBA", big, (0, 0, 0, 0))
     image.paste(gradient, (0, 0), mask)
 
-    # Sottile riflesso superiore per dare volume.
-    highlight = Image.new("L", big, 0)
-    ImageDraw.Draw(highlight).rounded_rectangle(
-        (SCALE, SCALE, big[0] - SCALE - 1, big[1] // 2),
-        radius=max(1, (big[0] - SCALE) // 2), fill=46)
-    image.paste(Image.new("RGBA", big, (255, 255, 255, 255)), (0, 0),
-                Image.composite(highlight, Image.new("L", big, 0), mask))
+    # Sottile riflesso superiore per dare volume. Con thumb molto sottili o
+    # corti il rettangolo sarebbe invertito e Pillow solleverebbe ValueError.
+    if big[0] - SCALE - 1 >= SCALE and big[1] // 2 >= SCALE:
+        highlight = Image.new("L", big, 0)
+        ImageDraw.Draw(highlight).rounded_rectangle(
+            (SCALE, SCALE, big[0] - SCALE - 1, big[1] // 2),
+            radius=max(1, (big[0] - SCALE) // 2), fill=46)
+        image.paste(Image.new("RGBA", big, (255, 255, 255, 255)), (0, 0),
+                    Image.composite(highlight, Image.new("L", big, 0), mask))
     return image.resize((width, height), Image.LANCZOS)
 
 
@@ -65,6 +67,32 @@ def _hex_rgba(value):
     value = str(value).lstrip("#")
     return tuple(int(value[index:index + 2], 16)
                  for index in (0, 2, 4)) + (255,)
+
+
+def rounded_box(width, height, fill, border=None, border_width=1, radius=None):
+    """Rettangolo arrotondato antialiased (RGBA) con bordo opzionale.
+
+    Senza ``radius`` le estremità sono semicerchi (forma a pillola). Il canale
+    alfa permette di appoggiarlo su qualsiasi sfondo senza angoli scuri.
+    """
+    width = max(4, int(width))
+    height = max(4, int(height))
+    big = (width * SCALE, height * SCALE)
+    limit = big[1] / 2
+    corner = limit if radius is None else min(limit, max(0, radius) * SCALE)
+    image = Image.new("RGBA", big, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    if border:
+        draw.rounded_rectangle((0, 0, big[0] - 1, big[1] - 1), radius=corner,
+                               fill=_hex_rgba(border))
+        inset = max(1, int(border_width * SCALE))
+        if big[0] - 1 - inset > inset and big[1] - 1 - inset > inset:
+            draw.rounded_rectangle((inset, inset, big[0] - 1 - inset, big[1] - 1 - inset),
+                                   radius=max(0, corner - inset), fill=_hex_rgba(fill))
+    else:
+        draw.rounded_rectangle((0, 0, big[0] - 1, big[1] - 1), radius=corner,
+                               fill=_hex_rgba(fill))
+    return image.resize((width, height), Image.LANCZOS)
 
 
 def progress_bar(width, height, percent, mode="downloading", phase=0.0,
