@@ -9,7 +9,7 @@ Dipendenze: solo libreria standard di Python. La logica di trasferimento è
 indipendente dalla GUI e comunica gli aggiornamenti tramite queue.Queue.
 """
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 
 import email.message
 import base64
@@ -4872,6 +4872,17 @@ class DownloadManager:
             if hasattr(session, "apply_settings"): session.apply_settings(settings)
             else: session.set_settings(settings)
         except Exception: logging.exception("Impossibile configurare i limiti torrent")
+        # Con file molto grandi libtorrent scrive tramite file mappati in
+        # memoria: su dischi più lenti della rete le pagine sporche si
+        # accumulano in RAM (decine di GB). Senza cache del sistema operativo
+        # la scrittura passa da una coda limitata e la rete rallenta invece.
+        # Impostazioni separate, così una chiave non supportata non annulla i limiti.
+        for extra in ({"disk_io_write_mode": 1, "disk_io_read_mode": 1},
+                      {"max_queued_disk_bytes": 32 * 1024 * 1024}):
+            try:
+                if hasattr(session, "apply_settings"): session.apply_settings(extra)
+                else: session.set_settings(extra)
+            except Exception: logging.info("Impostazione disco torrent non supportata: %s", list(extra))
 
     def _get_torrent_session(self):
         """Restituisce l'unica sessione libtorrent condivisa da tutti i torrent."""
