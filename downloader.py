@@ -9,7 +9,7 @@ Dipendenze: solo libreria standard di Python. La logica di trasferimento è
 indipendente dalla GUI e comunica gli aggiornamenti tramite queue.Queue.
 """
 
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 
 import email.message
 import base64
@@ -9670,18 +9670,27 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
 
         body = tk.Frame(window, bg=self.PANEL, padx=14, pady=12)
         body.pack(fill="both", expand=True)
-        tk.Label(body, text=browser_title, bg=self.PANEL,
-                 fg=self.ACCENT, font=(APP_FONT_FAMILY, 11, "bold")).pack(anchor="w", pady=(0, 10))
+        title_row = tk.Frame(body, bg=self.PANEL)
+        title_row.pack(fill="x", pady=(0, 12))
+        tk.Frame(title_row, bg=self.ACCENT, width=4, height=18).pack(side="left", padx=(0, 10))
+        tk.Label(title_row, text=browser_title, bg=self.PANEL,
+                 fg=self.TEXT, font=(APP_FONT_FAMILY, 12, "bold")).pack(side="left")
         buttons = tk.Frame(body, bg=self.PANEL)
-        buttons.pack(side="bottom", fill="x", pady=(10, 0))
+        buttons.pack(side="bottom", fill="x", pady=(12, 0))
         browser = tk.Frame(body, bg=self.PANEL)
         browser.pack(fill="both", expand=True)
-        sidebar = tk.Frame(browser, bg=self.ROW, highlightbackground=self.LINE, highlightthickness=1)
-        sidebar.pack(side="left", fill="y", padx=(0, 10))
-        tk.Label(sidebar, text=translate_ui("Cartelle", self.language), bg=self.ROW, fg=self.MUTED,
-                 font=(APP_FONT_FAMILY, 9, "bold")).pack(anchor="w", padx=8, pady=(8, 4))
-        tree = ttk.Treeview(sidebar, show="tree", selectmode="browse", height=20)
-        tree.pack(fill="both", expand=True, padx=5, pady=(0, 6))
+        sidebar_panel = RoundedPanel(browser, fill=self.ROW, border=self.LINE,
+                                     radius=18, padx=8, pady=10, width=250)
+        sidebar_panel.pack(side="left", fill="y", padx=(0, 12))
+        sidebar = sidebar_panel.body
+        tk.Label(sidebar, text=translate_ui("Cartelle", self.language).upper(), bg=self.ROW,
+                 fg=self.ACCENT, font=(APP_FONT_FAMILY, 9, "bold")).pack(anchor="w", padx=8, pady=(0, 6))
+        tree = ttk.Treeview(sidebar, show="tree", selectmode="browse", height=20,
+                            style="Browser.Treeview")
+        tree_scroll = FluidScrollbar(sidebar, orient="vertical", command=tree.yview, bg=self.ROW)
+        tree.configure(yscrollcommand=tree_scroll.set)
+        tree_scroll.pack(side="right", fill="y")
+        tree.pack(side="left", fill="both", expand=True)
         tree.column("#0", width=205, minwidth=175, stretch=True)
 
         right = tk.Frame(browser, bg=self.PANEL)
@@ -9689,15 +9698,11 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
 
         header = tk.Frame(right, bg=self.PANEL)
         header.pack(fill="x", pady=(0, 6))
-        search_frame = tk.Frame(header, bg=self.ROW, highlightbackground=self.LINE,
-                                highlightthickness=1)
+        search_frame = PillEntryFrame(header, height=38, fill=self.SURFACE, border="#383838",
+                                      focus_border=self.ACCENT, pad=16)
+        search_entry = ttk.Entry(search_frame, width=22, style="PillPlaceholder.TEntry")
+        search_frame.attach(search_entry, fit_width=True)
         search_frame.pack(side="right", padx=(10, 0))
-        tk.Label(search_frame, text="🔍", bg=self.ROW, fg=self.MUTED,
-                 font=(APP_FONT_FAMILY, 9)).pack(side="left", padx=(7, 2))
-        search_entry = tk.Entry(search_frame, width=22, bg=self.ROW, fg=self.MUTED,
-                                insertbackground=self.TEXT, relief="flat", bd=0,
-                                font=(APP_FONT_FAMILY, 9), highlightthickness=0)
-        search_entry.pack(side="left", padx=(0, 7), pady=5)
         search_placeholder = translate_ui(
             "Cerca cartella…" if folder_mode else "Cerca file…", self.language)
         search_active = [False]
@@ -9707,14 +9712,14 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
                 search_active[0] = False
                 search_entry.delete(0, "end")
                 search_entry.insert(0, search_placeholder)
-                search_entry.configure(fg=self.MUTED)
+                search_entry.configure(style="PillPlaceholder.TEntry")
 
         def on_search_focus_in(_event=None):
             if not search_active[0]:
                 search_active[0] = True
                 if search_entry.get() == search_placeholder:
                     search_entry.delete(0, "end")
-                search_entry.configure(fg=self.TEXT)
+                search_entry.configure(style="Pill.TEntry")
 
         def on_search_focus_out(_event=None):
             if not search_entry.get().strip():
@@ -9747,28 +9752,33 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
 
         update_back_button()
 
-        listing = tk.Frame(right, bg=self.ROW, highlightbackground=self.LINE,
-                           highlightthickness=1)
-        listing.pack(fill="both", expand=True)
+        listing_panel = RoundedPanel(right, fill=self.ROW, border=self.LINE,
+                                     radius=18, padx=10, pady=10)
+        listing_panel.pack(fill="both", expand=True)
+        listing = listing_panel.body
         listing.grid_rowconfigure(0, weight=1)
         listing.grid_columnconfigure(0, weight=1)
 
         browser_style = ttk.Style(window)
+        focus_off = [("focus", self.ROW), ("!focus", self.ROW)]
         browser_style.configure("Browser.Treeview", background=self.ROW,
                                 fieldbackground=self.ROW, foreground=self.TEXT,
-                                rowheight=26, borderwidth=0, relief="flat",
-                                font=(APP_FONT_FAMILY, 9))
+                                rowheight=32, borderwidth=0, relief="flat",
+                                bordercolor=self.ROW, lightcolor=self.ROW,
+                                darkcolor=self.ROW, font=(APP_FONT_FAMILY, 10))
         browser_style.map("Browser.Treeview",
-                          background=[("selected", self.SELECT_BG)],
-                          foreground=[("selected", self.SELECT_FG)])
-        browser_style.configure("Browser.Treeview.Heading", background="#161616",
-                                foreground="#d0d0d0", font=(APP_FONT_FAMILY, 9, "bold"),
-                                relief="flat", padding=(6, 6))
+                          background=[("selected", "#242424")],
+                          foreground=[("selected", "#ffffff")],
+                          bordercolor=focus_off, lightcolor=focus_off, darkcolor=focus_off)
+        browser_style.configure("Browser.Treeview.Heading", background=self.ROW,
+                                foreground=self.MUTED, font=(APP_FONT_FAMILY, 9, "bold"),
+                                relief="flat", padding=(6, 6), bordercolor=self.ROW,
+                                lightcolor=self.ROW, darkcolor=self.ROW)
         browser_style.map("Browser.Treeview.Heading",
-                          background=[("pressed", "#303030"), ("active", "#222222"),
-                                      ("!disabled", "#161616")],
+                          background=[("pressed", self.ROW), ("active", self.ROW),
+                                      ("!disabled", self.ROW)],
                           foreground=[("pressed", "#ffffff"), ("active", "#ffffff"),
-                                      ("!disabled", "#d0d0d0")])
+                                      ("!disabled", self.MUTED)])
 
         columns = ("name", "modified", "type", "size")
         files = ttk.Treeview(listing, columns=columns, show="headings",
@@ -9781,13 +9791,10 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         files.column("modified", width=150, minwidth=120, stretch=False, anchor="w")
         files.column("type", width=110, minwidth=90, stretch=False, anchor="w")
         files.column("size", width=90, minwidth=70, stretch=False, anchor="e")
-        files.grid(row=0, column=0, sticky="nsew", padx=(4, 0), pady=4)
-        file_scroll = FluidScrollbar(listing, orient="vertical", command=files.yview)
+        files.grid(row=0, column=0, sticky="nsew")
+        file_scroll = FluidScrollbar(listing, orient="vertical", command=files.yview, bg=self.ROW)
         files.configure(yscrollcommand=file_scroll.set)
-        file_scroll.grid(row=0, column=1, sticky="ns", pady=4)
-        file_hscroll = FluidScrollbar(listing, orient="horizontal", command=files.xview)
-        files.configure(xscrollcommand=file_hscroll.set)
-        file_hscroll.grid(row=1, column=0, sticky="ew", padx=(4, 0), pady=(0, 4))
+        file_scroll.grid(row=0, column=1, sticky="ns", padx=(4, 0))
 
         folder_entries = []
         row_entries = {}
