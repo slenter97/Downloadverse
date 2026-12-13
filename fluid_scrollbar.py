@@ -268,8 +268,68 @@ def _shape_photo(width, height, fill, border, radius):
     return photo
 
 
+_CORNER_CACHE = {}
+
+
+def _corner_photos(tile_width, tile_height, edge_x, edge_y, fill, border, radius):
+    """I quattro angoli (immagini piccole, riusate a qualsiasi dimensione)."""
+    image_tk, renderer = _pil_modules()
+    if image_tk is None:
+        return None
+    key = (tile_width, tile_height, edge_x, edge_y, fill, border, radius)
+    photos = _CORNER_CACHE.get(key)
+    if photos is None:
+        tile = renderer.rounded_box(tile_width, tile_height, fill, border=border, radius=radius)
+        photos = _CORNER_CACHE[key] = [
+            image_tk.PhotoImage(tile.crop((x, y, x + edge_x, y + edge_y)))
+            for x, y in ((0, 0), (tile_width - edge_x, 0), (0, tile_height - edge_y),
+                         (tile_width - edge_x, tile_height - edge_y))]
+    return photos
+
+
+def _draw_shape_tiled(canvas, width, height, fill, border, radius, tag):
+    """Angoli come immagini e lati come rettangoli: ridimensionare non
+    richiede di ridisegnare un'immagine grande quanto il riquadro."""
+    corner = height / 2 if radius is None else min(height / 2, radius)
+    edge_x = int(corner + 0.999) + 2
+    if width < 2 * edge_x + 2:
+        return False
+    # Forme basse (pillole): due estremità a tutta altezza.
+    if height <= 2 * edge_x + 1:
+        edge_y, tile_height = height, height
+    else:
+        edge_y, tile_height = edge_x, 2 * edge_x + 1
+    photos = _corner_photos(2 * edge_x + 1, tile_height, edge_x, edge_y,
+                            fill, border, corner)
+    if photos is None:
+        return False
+
+    def box(x0, y0, x1, y1, color):
+        if x1 > x0 and y1 > y0:
+            canvas.create_rectangle(x0, y0, x1, y1, fill=color, outline="", tags=tag)
+
+    box(edge_x, 0, width - edge_x, height, fill)
+    if height > 2 * edge_y:
+        box(0, edge_y, width, height - edge_y, fill)
+    if border:
+        box(edge_x, 0, width - edge_x, 1, border)
+        box(edge_x, height - 1, width - edge_x, height, border)
+        if height > 2 * edge_y:
+            box(0, edge_y, 1, height - edge_y, border)
+            box(width - 1, edge_y, width, height - edge_y, border)
+    canvas.create_image(0, 0, anchor="nw", image=photos[0], tags=tag)
+    canvas.create_image(width - edge_x, 0, anchor="nw", image=photos[1], tags=tag)
+    if height > edge_y:
+        canvas.create_image(0, height - edge_y, anchor="nw", image=photos[2], tags=tag)
+        canvas.create_image(width - edge_x, height - edge_y, anchor="nw",
+                            image=photos[3], tags=tag)
+    return True
+
+
 def _draw_shape(canvas, width, height, fill, border, radius, tag):
     """Disegna la forma arrotondata; senza Pillow ripiega su ovali e rettangoli."""
+    if _draw_shape_tiled(canvas, width, height, fill, border, radius, tag):
+        return
     photo = _shape_photo(width, height, fill, border, radius)
     if photo is not None:
         canvas.create_image(0, 0, anchor="nw", image=photo, tags=tag)

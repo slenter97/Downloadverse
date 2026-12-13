@@ -38,14 +38,20 @@
       <ComponentRef Id="DesktopShortcutComponent" />
       <ComponentRef Id="StartMenuShortcutComponent" />
       <ComponentRef Id="StartupRegistryComponent" />
+      <ComponentGroupRef Id="AppFiles" />
     </Feature>
+
+    <ComponentGroup Id="AppFiles" Directory="INTERNALFOLDER">
+      <Files Include="$(var.AppDir)\_internal\**" />
+    </ComponentGroup>
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="DOWNLOADVERSE">
+        <Directory Id="INTERNALFOLDER" Name="_internal" />
         <Component Id="MainExecutable"
                    Guid="4CFAB089-DE80-4E96-9E8D-C76A541CFFFA">
           <File Id="DownloadverseExe"
-                Source="dist\DOWNLOADVERSE.exe" />
+                Source="$(var.AppDir)\DOWNLOADVERSE.exe" />
           <RegistryValue Root="HKLM" Key="Software\DOWNLOADVERSE"
                          Name="InstallDir" Type="string" Value="[INSTALLFOLDER]"
                          KeyPath="yes" />

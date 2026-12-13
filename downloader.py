@@ -9,7 +9,7 @@ Dipendenze: solo libreria standard di Python. La logica di trasferimento è
 indipendente dalla GUI e comunica gli aggiornamenti tramite queue.Queue.
 """
 
-APP_VERSION = "1.2.2"
+APP_VERSION = "2.0.0"
 
 import email.message
 import base64
@@ -854,6 +854,21 @@ UI_STRINGS.update({
  "Richiesta di chiusura ripristinata.":
      ("Close prompt restored.", "Schließen-Abfrage wiederhergestellt."),
 })
+UI_STRINGS.update({
+    "nello sciame": ("in swarm", "im Schwarm"),
+    "DISPONIBILITÀ": ("AVAILABILITY", "VERFÜGBARKEIT"),
+    "SCARICATO": ("DOWNLOADED", "GELADEN"),
+    "PROGRESSO": ("PROGRESS", "FORTSCHRITT"),
+    "NOME FILE": ("FILE NAME", "DATEINAME"),
+    "DIMENSIONE": ("SIZE", "GRÖSSE"),
+})
+
+UI_STRINGS.update({
+    "SALVA IN": ("SAVE TO", "SPEICHERN IN"),
+    "Cambia cartella…": ("Change folder…", "Ordner ändern…"),
+    "Nuovo download": ("New download", "Neuer Download"),
+})
+
 LANGUAGES = {"system": "Predefinito di sistema", "en": "English", "de": "Deutsch", "it": "Italiano", "es": "Español", "fr": "Français"}
 def detect_system_language(locale_module=None):
     loc = locale_module or locale
@@ -2037,6 +2052,18 @@ FR_STRINGS["Incolla un link o un magnet nella barra qui sopra"] = (
     "Collez un lien ou un magnet dans la barre ci-dessus")
 
 
+ES_STRINGS.update({"nello sciame": "en el enjambre", "DISPONIBILITÀ": "DISPONIBILIDAD", "SCARICATO": "DESCARGADO",
+                   "PROGRESSO": "PROGRESO", "NOME FILE": "NOMBRE", "DIMENSIONE": "TAMAÑO"})
+FR_STRINGS.update({"nello sciame": "dans l'essaim", "DISPONIBILITÀ": "DISPONIBILITÉ", "SCARICATO": "TÉLÉCHARGÉ",
+                   "PROGRESSO": "PROGRESSION", "NOME FILE": "NOM", "DIMENSIONE": "TAILLE"})
+
+
+ES_STRINGS.update({"SALVA IN": "GUARDAR EN", "Cambia cartella…": "Cambiar carpeta…",
+                   "Nuovo download": "Nueva descarga"})
+FR_STRINGS.update({"SALVA IN": "ENREGISTRER DANS", "Cambia cartella…": "Changer de dossier…",
+                   "Nuovo download": "Nouveau téléchargement"})
+
+
 def translate_ui(text, language):
     if language == "it": return text
     pair = UI_STRINGS.get(text)
@@ -2201,8 +2228,27 @@ def _github_update_headers(accept="application/vnd.github+json"):
     return headers
 
 
-def _find_latest_update():
-    """Cerca nelle release GitHub l'asset .msi con la versione più alta."""
+def is_portable_build():
+    """True per l'exe singolo portabile (la versione installata è a cartella)."""
+    bundle = getattr(sys, "_MEIPASS", None)
+    if os.name != "nt" or not getattr(sys, "frozen", False) or not bundle:
+        return False
+    # Il file singolo si scompatta in una cartella temporanea "_MEI…"; quella
+    # installata usa "_internal" accanto all'eseguibile.
+    return os.path.basename(os.path.normpath(bundle)).startswith("_MEI")
+
+
+def _is_update_asset(name, portable):
+    name = name.lower()
+    if portable:
+        return name.startswith("downloadverse") and name.endswith(".exe") and "setup" not in name
+    return name.endswith(".msi")
+
+
+def _find_latest_update(portable=None):
+    """Cerca nelle release GitHub la versione più alta: .exe portabile o .msi."""
+    if portable is None:
+        portable = is_portable_build()
     try:
         response = requests.get(UPDATE_RELEASES_API,
                                 headers=_github_update_headers(),
@@ -2223,7 +2269,7 @@ def _find_latest_update():
             if not isinstance(asset, dict):
                 continue
             name = str(asset.get("name") or "")
-            if not name.lower().endswith(".msi"):
+            if not _is_update_asset(name, portable):
                 continue
             match = (re.search(r"(\d+(?:\.\d+){1,3})", name)
                      or re.search(r"(\d+(?:\.\d+){1,3})", tag))
@@ -2241,17 +2287,22 @@ def _find_latest_update():
                     "version_tuple": parsed,
                     "url": asset.get("browser_download_url") or "",
                     "size": asset.get("size"),
+                    "digest": asset.get("digest") or "",
+                    "portable": portable,
                 }
     return latest
 
 
-def _download_update_msi(url, filename, asset_id=None):
-    """Scarica l'asset .msi della release GitHub e ne verifica la firma."""
+def _download_update_file(url, filename, asset_id=None, portable=False,
+                          size=None, digest=""):
+    """Scarica l'asset della release GitHub e ne verifica l'integrità."""
+    suffix, signature = ((".exe", b"MZ") if portable
+                         else (".msi", b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"))
     target_dir = tempfile.mkdtemp(prefix="downloadverse_update_")
-    safe_name = sanitize_filename(filename or "DOWNLOADVERSE-update.msi",
-                                  "DOWNLOADVERSE-update.msi")
-    if not safe_name.lower().endswith(".msi"):
-        safe_name += ".msi"
+    fallback = "DOWNLOADVERSE-update" + suffix
+    safe_name = sanitize_filename(filename or fallback, fallback)
+    if not safe_name.lower().endswith(suffix):
+        safe_name += suffix
     target = os.path.join(target_dir, safe_name)
     candidates = []
     if url:
@@ -2270,7 +2321,7 @@ def _download_update_msi(url, filename, asset_id=None):
             content_type = str(response.headers.get("Content-Type", "")).lower()
             if "text/html" in content_type or "application/json" in content_type:
                 response.close()
-                raise UpdateError("Il link GitHub non punta a un file MSI.")
+                raise UpdateError("Il link GitHub non punta al file di aggiornamento.")
             with open(target, "wb") as handle:
                 for chunk in response.iter_content(chunk_size=262144):
                     if chunk:
@@ -2279,9 +2330,18 @@ def _download_update_msi(url, filename, asset_id=None):
             if os.path.getsize(target) < 8:
                 raise UpdateError("Il file scaricato è vuoto.")
             with open(target, "rb") as handle:
-                magic = handle.read(8)
-            if magic != b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1":
-                raise UpdateError("Il file scaricato non è un MSI valido.")
+                magic = handle.read(len(signature))
+            if magic != signature:
+                raise UpdateError("Il file scaricato non è valido.")
+            if size and os.path.getsize(target) != int(size):
+                raise UpdateError("Il file scaricato è incompleto.")
+            if digest.startswith("sha256:"):
+                checksum = hashlib.sha256()
+                with open(target, "rb") as handle:
+                    for block in iter(lambda: handle.read(1024 * 1024), b""):
+                        checksum.update(block)
+                if checksum.hexdigest() != digest[7:].lower():
+                    raise UpdateError("Il file scaricato risulta alterato.")
             return target
         except Exception as exc:
             last_error = exc
@@ -2290,6 +2350,65 @@ def _download_update_msi(url, filename, asset_id=None):
             except OSError:
                 pass
     raise UpdateError("Errore download aggiornamento.") from last_error
+
+
+_PORTABLE_UPDATE_SCRIPT = r'''
+param([int]$ParentPid, [string]$NewFile, [string]$Target)
+$logPath = Join-Path $env:TEMP 'downloadverse_update.log'
+function Write-Log([string]$Message) {
+    try { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Message" | Out-File -FilePath $logPath -Append -Encoding utf8 } catch { }
+}
+Write-Log "aggiornamento portabile: $Target"
+foreach ($pyiVar in @('_PYI_APPLICATION_HOME_DIR', '_PYI_ARCHIVE_FILE', '_PYI_PARENT_PROCESS_LEVEL', '_MEIPASS2')) {
+    Remove-Item -LiteralPath ("Env:" + $pyiVar) -ErrorAction SilentlyContinue
+}
+$deadline = (Get-Date).AddMinutes(5)
+while ((Get-Process -Id $ParentPid -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 300 }
+$old = "$Target.old"
+$done = $false
+for ($attempt = 0; $attempt -lt 60 -and -not $done; $attempt++) {
+    try {
+        if (Test-Path -LiteralPath $Target) { Move-Item -LiteralPath $Target -Destination $old -Force -ErrorAction Stop }
+        Move-Item -LiteralPath $NewFile -Destination $Target -Force -ErrorAction Stop
+        $done = $true
+    } catch {
+        Write-Log ("sostituzione non riuscita: " + $_.Exception.Message)
+        # Si rimette al suo posto il file precedente prima di riprovare.
+        if (-not (Test-Path -LiteralPath $Target) -and (Test-Path -LiteralPath $old)) {
+            Move-Item -LiteralPath $old -Destination $Target -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Seconds 1
+    }
+}
+Write-Log "sostituito: $done"
+if (Test-Path -LiteralPath $Target) { Start-Process -FilePath $Target -WorkingDirectory (Split-Path -Parent $Target) }
+for ($attempt = 0; $attempt -lt 30 -and (Test-Path -LiteralPath $old); $attempt++) {
+    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+}
+if ($done) { Remove-Item -LiteralPath (Split-Path -Parent $NewFile) -Recurse -Force -ErrorAction SilentlyContinue }
+Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+'''.strip()
+
+
+def start_portable_replacement(new_file, target, pid):
+    """Avvia l'aiutante che, chiuso il programma, sostituisce l'exe e lo riavvia."""
+    # Fallisce subito (e il programma resta aperto) se la cartella è protetta.
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(target), prefix=".update-"):
+        pass
+    script_path = os.path.join(tempfile.gettempdir(), f"downloadverse_portable_{pid}.ps1")
+    with open(script_path, "w", encoding="utf-8-sig") as handle:
+        handle.write(_PORTABLE_UPDATE_SCRIPT)
+    environment = os.environ.copy()
+    for name in ("_PYI_APPLICATION_HOME_DIR", "_PYI_ARCHIVE_FILE",
+                 "_PYI_PARENT_PROCESS_LEVEL", "_MEIPASS2"):
+        environment.pop(name, None)
+    flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
+    return subprocess.Popen(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+         "-WindowStyle", "Hidden", "-File", script_path, str(pid), new_file, target],
+        creationflags=flags, close_fds=True, env=environment)
 
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WINDOWS_RESERVED_NAMES = {
@@ -5014,16 +5133,25 @@ class DownloadManager:
                           "size": int(size), "pad": is_pad})
         return files
 
-    def _torrent_output_path(self, item):
+    def _torrent_output_path(self, item, job=None):
         """Percorso finale di un file torrent, o None se esce dalla cartella."""
         try:
-            root = os.path.abspath(self.destination)
+            root = os.path.abspath(getattr(job, "save_path", None) or self.destination)
             path = os.path.abspath(os.path.join(root, item["path"]))
             if os.path.commonpath((root, path)) != root:
                 return None
             return path
         except (KeyError, TypeError, ValueError, OSError):
             return None
+
+    def _restored_save_path(self, placeholder):
+        """Cartella scelta per questo torrent in una sessione precedente."""
+        saved = getattr(placeholder, "_restore_torrent_children", None) or {}
+        for item in saved.values():
+            folder = item.get("torrent_save_path") if isinstance(item, dict) else None
+            if folder and os.path.isdir(folder):
+                return folder
+        return self.destination
 
     def _resolve_torrent_file(self, placeholder, path):
         job = None
@@ -5041,13 +5169,15 @@ class DownloadManager:
             # crash libtorrent (GIL rilasciato senza stato del thread).
             params_obj = lt.add_torrent_params()
             params_obj.ti = info
-            params_obj.save_path = self.destination
+            save_path = self._restored_save_path(placeholder)
+            params_obj.save_path = save_path
             try: params_obj.file_priorities = [0] * info.files().num_files()
             except Exception: pass
             handle = session.add_torrent(params_obj)
             try: handle.set_max_connections(self.connections_limit)
             except Exception: pass
             job = TorrentJob(session, handle, path)
+            job.save_path = save_path
             try: handle.pause()
             except Exception: pass
             with self._condition:
@@ -5096,7 +5226,7 @@ class DownloadManager:
                 self.events.put(("torrent_selection", placeholder.id, job))
         return True
 
-    def confirm_torrent_selection(self, placeholder, job, selected_indices):
+    def confirm_torrent_selection(self, placeholder, job, selected_indices, save_path=None):
         selected = []
         for value in selected_indices or ():
             try:
@@ -5109,11 +5239,17 @@ class DownloadManager:
             if index not in selected:
                 selected.append(index)
         selected.sort()
+        if save_path and os.path.normcase(os.path.abspath(save_path)) != os.path.normcase(
+                os.path.abspath(getattr(job, "save_path", None) or self.destination)):
+            # Nessun file è ancora stato scritto: si sposta solo la destinazione.
+            os.makedirs(save_path, exist_ok=True)
+            job.handle.move_storage(save_path)
+            job.save_path = os.path.abspath(save_path)
         # Fotografa i file già presenti prima di qualsiasi trasferimento: serve
         # a distinguere i file dell'utente dall'allocazione fatta da libtorrent.
         job.preexisting = {}
         for index in selected:
-            path = self._torrent_output_path(job.files_by_index[index])
+            path = self._torrent_output_path(job.files_by_index[index], job)
             if path and os.path.isfile(path):
                 try:
                     job.preexisting[index] = os.path.getsize(path)
@@ -5195,7 +5331,8 @@ class DownloadManager:
                 return
             session = self._get_torrent_session()
             params = lt.parse_magnet_uri(placeholder.url)
-            params.save_path = self.destination
+            save_path = self._restored_save_path(placeholder)
+            params.save_path = save_path
             # Serializza add_torrent e registrazione del job con cancel(): se
             # l'annullamento vince la gara non si crea un handle/sessione torrent;
             # se vince il worker, cancel() trova e rimuove il job registrato.
@@ -5207,6 +5344,7 @@ class DownloadManager:
                 try: handle.set_max_connections(self.connections_limit)
                 except Exception: pass
                 job = TorrentJob(session, handle, placeholder.url)
+                job.save_path = save_path
                 self._torrent_jobs.add(job)
             deadline = time.monotonic() + MAGNET_METADATA_TIMEOUT
             last_update = 0.0
@@ -5280,7 +5418,7 @@ class DownloadManager:
                 logging.exception("Impossibile rimuovere il torrent dalla sessione")
         # Windows può lasciare il bit read-only sui file completati da torrent.
         # Correggilo solo dopo la rimozione del torrent, quando gli handle sono liberi.
-        for task in job.tasks.values():
+        for task in list(job.tasks.values()):
             if task.state == "Completato" and task.path and os.path.isfile(task.path):
                 try:
                     mode = os.stat(task.path).st_mode
@@ -5316,7 +5454,7 @@ class DownloadManager:
                 # Le righe mai avviate non possono più essere scaricate dopo che
                 # la sessione è rimossa; renderlo esplicito invece di lasciarle
                 # in coda con un handle ormai chiuso.
-                for task in job.tasks.values():
+                for task in list(job.tasks.values()):
                     if task.torrent_index not in job.selected_indices and task.state == "In coda":
                         task.state = "Annullato"
                         task.error = "Sessione torrent chiusa dopo i file selezionati."
@@ -5419,14 +5557,32 @@ class DownloadManager:
         except Exception:
             logging.exception("Impossibile riprendere il torrent")
 
+    @staticmethod
+    def _slot_key(task):
+        """Un torrent occupa un solo posto, qualunque sia il numero di file."""
+        if task.torrent_job is not None:
+            return ("torrent", id(task.torrent_job))
+        return ("task", task.id)
+
+    def _used_slots(self):
+        return {self._slot_key(t) for t in self.tasks if t.id in self._active}
+
+    def _fits_slot(self, task, used):
+        return self._slot_key(task) in used or len(used) < self.max_concurrent
+
     def set_limit(self, value):
         changed = []
         with self._condition:
             self.max_concurrent = max(1, int(value))
-            active = [t for t in self.tasks if t.running and t.id in self._active]
-            excess = max(0, len(active) - self.max_concurrent)
+            slots = {}
+            for t in self.tasks:
+                if t.running and t.id in self._active:
+                    slots.setdefault(self._slot_key(t), []).append(t)
+            excess = max(0, len(slots) - self.max_concurrent)
             # Riduci prima i trasferimenti avviati più recentemente.
-            for task in sorted(active, key=lambda t: t.start_sequence, reverse=True)[:excess]:
+            newest = sorted(slots.values(), reverse=True,
+                            key=lambda group: min(t.start_sequence for t in group))
+            for task in [t for group in newest[:excess] for t in group]:
                 task.limit_paused = True
                 task.manual_resume_pending = False
                 task.pause_event.clear()
@@ -5735,40 +5891,42 @@ class DownloadManager:
             with self._condition:
                 if self._closed:
                     return
-                if len(self._active) < self.max_concurrent:
-                    resumable = [t for t in self.tasks if t.running and
-                                 not t.pause_event.is_set() and
-                                 (t.limit_paused or t.manual_resume_pending)]
-                    if resumable:
-                        resumable.sort(key=lambda t: t.start_sequence)
-                        task = resumable[0]
+                used = self._used_slots()
+                resumable = [t for t in self.tasks if t.running and
+                             not t.pause_event.is_set() and
+                             (t.limit_paused or t.manual_resume_pending)
+                             and self._fits_slot(t, used)]
+                if resumable:
+                    resumable.sort(key=lambda t: t.start_sequence)
+                    task = resumable[0]
+                    task.limit_paused = False
+                    task.manual_resume_pending = False
+                    task.pause_event.set()
+                    task.state = "In corso"
+                    self._active.add(task.id)
+                    if task.torrent_job is not None:
+                        self._resume_torrent_task(task)
+                    self._notify(task)
+                    continue
+                if self._queue_enabled:
+                    waiting = [t for t in self.tasks if not t.running and t.state == "In coda"
+                               and self._fits_slot(t, used)]
+                    if waiting:
+                        waiting.sort(key=lambda t: (PRIORITIES.get(t.priority, 1), t.order))
+                        task = waiting[0]
+                        task.running = True
+                        task.bypass = False
                         task.limit_paused = False
                         task.manual_resume_pending = False
-                        task.pause_event.set()
-                        task.state = "In corso"
-                        self._active.add(task.id)
+                        task.start_sequence = self._next_start_sequence
+                        self._next_start_sequence += 1
                         if task.torrent_job is not None:
-                            self._resume_torrent_task(task)
+                            task.torrent_job.selected_indices.add(task.torrent_index)
+                        self._active.add(task.id)
+                        threading.Thread(target=self._download, args=(task,),
+                                         name=f"download-{task.id}", daemon=True).start()
                         self._notify(task)
                         continue
-                    if self._queue_enabled:
-                        waiting = [t for t in self.tasks if not t.running and t.state == "In coda"]
-                        if waiting:
-                            waiting.sort(key=lambda t: (PRIORITIES.get(t.priority, 1), t.order))
-                            task = waiting[0]
-                            task.running = True
-                            task.bypass = False
-                            task.limit_paused = False
-                            task.manual_resume_pending = False
-                            task.start_sequence = self._next_start_sequence
-                            self._next_start_sequence += 1
-                            if task.torrent_job is not None:
-                                task.torrent_job.selected_indices.add(task.torrent_index)
-                            self._active.add(task.id)
-                            threading.Thread(target=self._download, args=(task,),
-                                             name=f"download-{task.id}", daemon=True).start()
-                            self._notify(task)
-                            continue
                 self._condition.wait(timeout=0.4)
 
     def _unique_path(self, name, folder=None):
@@ -6090,7 +6248,7 @@ class DownloadManager:
                 self._active.discard(task.id)
                 self._condition.notify_all()
             return
-        final_path = self._torrent_output_path(item)
+        final_path = self._torrent_output_path(item, job)
         if final_path is None:
             task.state, task.error = "Errore", "Percorso torrent non sicuro."
             task.running = False
@@ -6137,8 +6295,9 @@ class DownloadManager:
                 # un ricontrollo (una sola volta per torrent, e solo se nessun
                 # altro file è in corso) li riconosce e il download riprende.
                 with self._condition:
-                    do_recheck = (not getattr(job, "rechecked", False) and not any(
-                        other is not task and other.running for other in job.tasks.values()))
+                    # I file di un torrent partono insieme: il primo che arriva
+                    # esegue il controllo per tutti.
+                    do_recheck = not getattr(job, "rechecked", False)
                     if do_recheck:
                         job.rechecked = True
                 if do_recheck:
@@ -6160,7 +6319,8 @@ class DownloadManager:
             while not task.cancel_event.is_set():
                 if not task.pause_event.is_set():
                     task.speed = 0.0
-                    task.state = "In pausa" if not task.limit_paused else "In coda"
+                    task.state = ("In coda" if task.limit_paused or task.manual_resume_pending
+                                  else "In pausa")
                     if task.cancel_event.wait(0.1): break
                     continue
                 if task.state in ("In pausa", "In coda"):
@@ -6170,7 +6330,10 @@ class DownloadManager:
                     progress = job.handle.file_progress()
                     status = job.handle.status()
                     downloaded = int(progress[index]) if index < len(progress) else 0
-                    task.downloaded = min(task.total or downloaded, downloaded)
+                    # Durante il controllo dei file libtorrent riporta 0: si
+                    # mantiene il valore salvato invece di azzerare la barra.
+                    if not str(getattr(status, "state", "")).startswith("checking"):
+                        task.downloaded = min(task.total or downloaded, downloaded)
                     task.peers = int(getattr(status, "num_peers", 0))
                     job.peer_count = task.peers
                     # Le rate libtorrent sono aggregate per torrent.
@@ -6208,7 +6371,7 @@ class DownloadManager:
                 task.limit_paused = False
                 task.manual_resume_pending = False
                 self._active.discard(task.id)
-                if not any(other is not task and other.running for other in job.tasks.values()):
+                if not any(other is not task and other.running for other in list(job.tasks.values())):
                     job.download_rate = 0.0
                     job.upload_rate = 0.0
                 self._condition.notify_all()
@@ -6367,6 +6530,7 @@ class DownloaderApp:
         self.import_groups = {}
         self._import_group_counter = 0
         self.info_windows = {}
+        self._link_folders = {}
         self._github_pending = set()
         self._github_cache = {}
         self._github_input_urls = {}
@@ -6590,6 +6754,7 @@ class DownloaderApp:
                 "etag": task.etag, "last_modified": task.last_modified,
                 "torrent_placeholder": bool(task.torrent_placeholder),
                 "torrent_index": index, "torrent_selected": torrent_selected,
+                "torrent_save_path": getattr(task.torrent_job, "save_path", None),
                 "selected_indices": selected,
                 "import_group": getattr(task, "import_group_iid", None),
             })
@@ -7237,6 +7402,8 @@ class DownloaderApp:
         self._overlay_clock = time.monotonic()
         self._overlay_after = None
         self._progress_photo_cache = {}
+        self._bar_animations = []
+        self._animation_after = None
         self.progress_overlay = tk.Canvas(self.tree, bg=self.ROW, bd=0,
                                           highlightthickness=0, takefocus=0)
         self.progress_overlay.bind("<Button-1>", self._overlay_click)
@@ -7249,7 +7416,7 @@ class DownloaderApp:
         self.tree.bind("<Configure>",
                        lambda _event: self._schedule_progress_overlay(), add="+")
         self.tree.bind("<Configure>",
-                       lambda event: self._fit_tree_columns(event), add="+")
+                       lambda _event: self._queue_column_fit(), add="+")
         # Il trascinamento delle intestazioni ridimensiona le colonne senza
         # generare un <Configure>: la barra sovrapposta va riallineata subito.
         for sequence in ("<Button-1>", "<B1-Motion>", "<ButtonRelease-1>"):
@@ -8232,9 +8399,10 @@ class DownloaderApp:
         path = None
         error = ""
         try:
-            path = _download_update_msi(info.get("url", ""),
-                                        info.get("name", ""),
-                                        info.get("id"))
+            path = _download_update_file(
+                info.get("url", ""), info.get("name", ""), info.get("id"),
+                portable=bool(info.get("portable")), size=info.get("size"),
+                digest=str(info.get("digest") or ""))
         except Exception as exc:
             logging.exception("Download aggiornamento fallito")
             error = str(exc) or exc.__class__.__name__
@@ -8267,6 +8435,9 @@ class DownloaderApp:
                                  translate_ui("Errore download aggiornamento.",
                                               self.language),
                                  parent=self.root)
+            return
+        if msi_path.lower().endswith(".exe"):
+            self._replace_portable(msi_path)
             return
         try:
             if getattr(sys, "frozen", False):
@@ -8373,6 +8544,21 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
                                               self.language),
                                  parent=self.root)
             return
+        self._exit_for_update()
+
+    def _replace_portable(self, new_file):
+        try:
+            start_portable_replacement(new_file, os.path.abspath(sys.executable), os.getpid())
+        except OSError as exc:
+            logging.exception("Impossibile sostituire l'eseguibile portabile")
+            messagebox.showerror(
+                translate_ui("Aggiornamento", self.language),
+                f"{translate_ui('Errore download aggiornamento.', self.language)}\n{exc}",
+                parent=self.root)
+            return
+        self._exit_for_update()
+
+    def _exit_for_update(self):
         self._closing = True
         try:
             self._save_session()
@@ -8741,7 +8927,8 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             if link in present:
                 continue
             try:
-                task = self.manager.add(link, filename=_filename_from_url(link))
+                task = self.manager.add(link, filename=_filename_from_url(link),
+                                        download_dir=self._link_folders.get(source_url.strip()))
             except ValueError:
                 continue
             self.tasks_by_id[task.id] = task
@@ -8789,7 +8976,8 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             messagebox.showerror(translate_ui("Errore importazione", self.language),
                                  error, parent=self.root)
             return
-        added = self._enqueue_imported_urls(urls)
+        added = self._enqueue_imported_urls(
+            urls, self._link_folders.get(str(getattr(self, "_auto_import_url", "")).strip()))
         if added:
             self._reveal_imported_tasks(added)
         self.url_entry.focus_set()
@@ -8986,7 +9174,41 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             task.import_group_iid = iid
         return group
 
+    def _torrent_group_job(self, iid):
+        return next((t.torrent_job for t in self.tasks_by_id.values()
+                     if t.torrent_job is not None and t.torrent_job.group_iid == iid), None)
+
+    def _selected_torrent_job(self):
+        """Il torrent della riga attiva, se la riga è un torrent."""
+        selection = self.tree.selection()
+        if not selection:
+            return None
+        iid = self.tree.focus()
+        if iid not in selection:
+            iid = selection[0]
+        if self.tree.item(iid, "tags") != ("torrent_group",):
+            return None
+        return self._torrent_group_job(iid)
+
+    def _torrent_tasks(self, job):
+        return sorted((t for t in self.tasks_by_id.values() if t.torrent_job is job),
+                      key=lambda t: t.torrent_index or 0)
+
+    def _resume_torrent(self, tasks):
+        """Avvia o riprende tutti i file non completati di un torrent."""
+        for task in tasks:
+            if task.state == "Completato":
+                continue
+            if task.running:
+                if not task.pause_event.is_set():
+                    self.manager.toggle_pause(task)
+            else:
+                self.manager.start_now(task, keep_progress=task.state in ("In pausa", "In coda"))
+
     def _import_group_task_ids(self, iid):
+        if self.tree.item(iid, "tags") == ("torrent_group",):
+            return [t.id for t in self.tasks_by_id.values()
+                    if t.torrent_job is not None and t.torrent_job.group_iid == iid]
         ids = []
         for child in self.tree.get_children(iid):
             try:
@@ -9069,17 +9291,6 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         except (tk.TclError, TypeError, ValueError):
             pass
 
-    def _toggle_torrent_group(self, iid):
-        try:
-            is_open = bool(int(self.tree.item(iid, "open") or 0))
-            self.tree.item(iid, open=not is_open)
-        except (tk.TclError, TypeError, ValueError):
-            return
-        job = next((t.torrent_job for t in self.tasks_by_id.values()
-                    if t.torrent_job and t.torrent_job.group_iid == iid), None)
-        if job:
-            self._render_torrent_group(job)
-
     def _migrate_import_groups(self):
         """Raggruppa i download multi-parte ripristinati da sessioni precedenti."""
         part_re = re.compile(
@@ -9157,7 +9368,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             run.append(row)
         flush()
 
-    def _enqueue_imported_urls(self, urls):
+    def _enqueue_imported_urls(self, urls, folder=None):
         """Accoda gli URL importati evitando duplicati, nella destinazione corrente."""
         present = {task.url for task in self.manager.tasks}
         added = []
@@ -9165,7 +9376,8 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             if not link or link in present:
                 continue
             try:
-                task = self.manager.add(link, filename=_suggested_filename(link))
+                task = self.manager.add(link, filename=_suggested_filename(link),
+                                        download_dir=folder)
             except ValueError:
                 continue
             self.tasks_by_id[task.id] = task
@@ -9574,6 +9786,29 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             except tk.TclError:
                 pass
 
+    def _browser_tree_style(self, window):
+        """Liste senza bordi usate da file explorer e libreria GOG."""
+        browser_style = ttk.Style(window)
+        focus_off = [("focus", self.ROW), ("!focus", self.ROW)]
+        browser_style.configure("Browser.Treeview", background=self.ROW,
+                                fieldbackground=self.ROW, foreground=self.TEXT,
+                                rowheight=32, borderwidth=0, relief="flat",
+                                bordercolor=self.ROW, lightcolor=self.ROW,
+                                darkcolor=self.ROW, font=(APP_FONT_FAMILY, 10))
+        browser_style.map("Browser.Treeview",
+                          background=[("selected", "#242424")],
+                          foreground=[("selected", "#ffffff")],
+                          bordercolor=focus_off, lightcolor=focus_off, darkcolor=focus_off)
+        browser_style.configure("Browser.Treeview.Heading", background=self.ROW,
+                                foreground=self.MUTED, font=(APP_FONT_FAMILY, 9, "bold"),
+                                relief="flat", padding=(6, 6), bordercolor=self.ROW,
+                                lightcolor=self.ROW, darkcolor=self.ROW)
+        browser_style.map("Browser.Treeview.Heading",
+                          background=[("pressed", self.ROW), ("active", self.ROW),
+                                      ("!disabled", self.ROW)],
+                          foreground=[("pressed", "#ffffff"), ("active", "#ffffff"),
+                                      ("!disabled", self.MUTED)])
+
     def _choose_torrent_files(self, folder_mode=False, initial_path=None,
                               on_folder_selected=None, parent=None):
         _load_tkinter()
@@ -9759,26 +9994,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         listing.grid_rowconfigure(0, weight=1)
         listing.grid_columnconfigure(0, weight=1)
 
-        browser_style = ttk.Style(window)
-        focus_off = [("focus", self.ROW), ("!focus", self.ROW)]
-        browser_style.configure("Browser.Treeview", background=self.ROW,
-                                fieldbackground=self.ROW, foreground=self.TEXT,
-                                rowheight=32, borderwidth=0, relief="flat",
-                                bordercolor=self.ROW, lightcolor=self.ROW,
-                                darkcolor=self.ROW, font=(APP_FONT_FAMILY, 10))
-        browser_style.map("Browser.Treeview",
-                          background=[("selected", "#242424")],
-                          foreground=[("selected", "#ffffff")],
-                          bordercolor=focus_off, lightcolor=focus_off, darkcolor=focus_off)
-        browser_style.configure("Browser.Treeview.Heading", background=self.ROW,
-                                foreground=self.MUTED, font=(APP_FONT_FAMILY, 9, "bold"),
-                                relief="flat", padding=(6, 6), bordercolor=self.ROW,
-                                lightcolor=self.ROW, darkcolor=self.ROW)
-        browser_style.map("Browser.Treeview.Heading",
-                          background=[("pressed", self.ROW), ("active", self.ROW),
-                                      ("!disabled", self.ROW)],
-                          foreground=[("pressed", "#ffffff"), ("active", "#ffffff"),
-                                      ("!disabled", self.MUTED)])
+        self._browser_tree_style(window)
 
         columns = ("name", "modified", "type", "size")
         files = ttk.Treeview(listing, columns=columns, show="headings",
@@ -9943,10 +10159,14 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             elif not folder_mode and self._add_torrent_file(entry["path"]):
                 close_dialog()
 
+        previous_grab = window.grab_current()
+
         def close_dialog():
             try:
                 window.grab_release()
                 window.destroy()
+                if previous_grab is not None and previous_grab.winfo_exists():
+                    previous_grab.grab_set()
             except tk.TclError:
                 pass
 
@@ -10036,8 +10256,8 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             return
         window = tk.Toplevel(self.root)
         window.title(translate_ui("Libreria GOG", self.language))
-        window.geometry("1100x680")
-        window.minsize(900, 520)
+        window.geometry("1180x720")
+        window.minsize(980, 560)
         window.configure(bg=self.PANEL)
         window.transient(self.root)
         self.gog_library_window = window
@@ -10048,50 +10268,61 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         self.gog_library_running = False
         self.gog_downloads_running = False
 
+        self._browser_tree_style(window)
         body = tk.Frame(window, bg=self.PANEL, padx=16, pady=14)
         body.pack(fill="both", expand=True)
         header = tk.Frame(body, bg=self.PANEL)
         header.pack(fill="x")
-        tk.Label(header, text=translate_ui("LIBRERIA GOG", self.language),
-                 bg=self.PANEL, fg=self.ACCENT,
-                 font=(APP_FONT_FAMILY, 11, "bold")).pack(side="left")
+        tk.Frame(header, bg=self.ACCENT, width=4, height=18).pack(side="left", padx=(0, 10))
+        tk.Label(header, text=translate_ui("Libreria GOG", self.language),
+                 bg=self.PANEL, fg=self.TEXT,
+                 font=(APP_FONT_FAMILY, 12, "bold")).pack(side="left")
         ttk.Button(header, text=translate_ui("Aggiorna", self.language),
                    command=self._reload_gog_library).pack(side="right")
         self.gog_library_status = tk.StringVar(
             value=translate_ui("Caricamento libreria…", self.language))
         tk.Label(body, textvariable=self.gog_library_status, bg=self.PANEL,
                  fg=self.MUTED, anchor="w", font=(APP_FONT_FAMILY, 9)).pack(
-                     fill="x", pady=(4, 8))
+                     fill="x", pady=(6, 8))
+
+        buttons = tk.Frame(body, bg=self.PANEL)
+        buttons.pack(side="bottom", fill="x", pady=(12, 0))
+        self.gog_folder_var = tk.StringVar(value=self.destination.get())
+        self._folder_row(body, self.gog_folder_var, window).pack(
+            side="bottom", fill="x", pady=(12, 0))
 
         split = tk.Frame(body, bg=self.PANEL)
         split.pack(fill="both", expand=True)
-        left = tk.Frame(split, bg=self.ROW, padx=6, pady=6,
-                        highlightbackground=self.LINE, highlightthickness=1)
-        left.pack(side="left", fill="y", padx=(0, 8))
-        left.pack_propagate(False)
-        left.configure(width=360)
-        tk.Label(left, text=translate_ui("Filtra giochi", self.language),
-                 bg=self.ROW, fg=self.MUTED, anchor="w",
-                 font=(APP_FONT_FAMILY, 9)).pack(fill="x", pady=(0, 4))
+        left_panel = RoundedPanel(split, fill=self.ROW, border=self.LINE, radius=18,
+                                  padx=10, pady=10, width=360)
+        left_panel.pack(side="left", fill="y", padx=(0, 12))
+        left = left_panel.body
+        tk.Label(left, text=translate_ui("Filtra giochi", self.language).upper(),
+                 bg=self.ROW, fg=self.ACCENT, anchor="w",
+                 font=(APP_FONT_FAMILY, 8, "bold")).pack(fill="x", padx=6, pady=(0, 6))
         self.gog_filter_var = tk.StringVar()
-        ttk.Entry(left, textvariable=self.gog_filter_var,
-                  style="Settings.TEntry").pack(fill="x", pady=(0, 6))
+        filter_pill = PillEntryFrame(left, height=38, fill=self.SURFACE, border="#383838",
+                                     focus_border=self.ACCENT, pad=16)
+        filter_entry = ttk.Entry(filter_pill, textvariable=self.gog_filter_var,
+                                 style="Pill.TEntry")
+        filter_pill.attach(filter_entry)
+        filter_pill.pack(fill="x", pady=(0, 8))
         games_wrap = tk.Frame(left, bg=self.ROW)
         games_wrap.pack(fill="both", expand=True)
         self.gog_games_tree = ttk.Treeview(
             games_wrap, columns=("title", "category"), show="headings",
-            selectmode="browse", style="NoArrow.Treeview")
+            selectmode="browse", style="Browser.Treeview")
         self.gog_games_tree.heading(
             "title", text=translate_ui("GIOCO", self.language), anchor="w")
         self.gog_games_tree.heading(
             "category", text=translate_ui("CATEGORIA", self.language),
             anchor="w")
-        self.gog_games_tree.column("title", width=230, minwidth=150,
+        self.gog_games_tree.column("title", width=210, minwidth=150,
                                    anchor="w", stretch=True)
         self.gog_games_tree.column("category", width=100, minwidth=70,
                                    anchor="w", stretch=False)
         games_scrollbar = FluidScrollbar(
-            games_wrap, orient="vertical", command=self.gog_games_tree.yview)
+            games_wrap, orient="vertical", command=self.gog_games_tree.yview, bg=self.ROW)
         self.gog_games_tree.configure(yscrollcommand=games_scrollbar.set)
         games_scrollbar.pack(side="right", fill="y")
         self.gog_games_tree.pack(side="left", fill="both", expand=True)
@@ -10100,47 +10331,40 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         self.gog_filter_var.trace_add(
             "write", lambda *_args: self._filter_gog_games())
 
-        right = tk.Frame(split, bg=self.ROW, padx=6, pady=6,
-                         highlightbackground=self.LINE, highlightthickness=1)
-        right.pack(side="left", fill="both", expand=True)
-        files_wrap = tk.Frame(right, bg=self.ROW)
-        files_wrap.pack(fill="both", expand=True)
+        right_panel = RoundedPanel(split, fill=self.ROW, border=self.LINE, radius=18,
+                                   padx=10, pady=10)
+        right_panel.pack(side="left", fill="both", expand=True)
+        files_wrap = right_panel.body
         self.gog_files_tree = ttk.Treeview(
             files_wrap, columns=("name", "kind", "os", "language", "version",
                                  "size"),
             show="headings", selectmode="extended",
-            style="NoArrow.Treeview")
+            style="Browser.Treeview")
         for column, label, width, anchor in (
-                ("name", "FILE", 240, "w"),
+                ("name", "FILE", 200, "w"),
                 ("kind", "TIPO", 80, "w"),
-                ("os", "OS", 65, "w"),
-                ("language", "LINGUA", 85, "w"),
-                ("version", "VERSIONE", 85, "w"),
+                ("os", "OS", 70, "w"),
+                ("language", "LINGUA", 80, "w"),
+                ("version", "VERSIONE", 80, "w"),
                 ("size", "DIMENSIONE", 95, "e")):
             self.gog_files_tree.heading(
                 column, text=translate_ui(label, self.language), anchor=anchor)
             self.gog_files_tree.column(
-                column, width=width, minwidth=60, stretch=(column == "name"),
+                column, width=width, minwidth=55, stretch=(column == "name"),
                 anchor=anchor)
         files_scrollbar = FluidScrollbar(
-            files_wrap, orient="vertical", command=self.gog_files_tree.yview)
-        files_xscroll = FluidScrollbar(
-            files_wrap, orient="horizontal", command=self.gog_files_tree.xview)
-        self.gog_files_tree.configure(yscrollcommand=files_scrollbar.set,
-                                      xscrollcommand=files_xscroll.set)
+            files_wrap, orient="vertical", command=self.gog_files_tree.yview, bg=self.ROW)
+        self.gog_files_tree.configure(yscrollcommand=files_scrollbar.set)
         files_scrollbar.pack(side="right", fill="y")
-        files_xscroll.pack(side="bottom", fill="x")
         self.gog_files_tree.pack(side="left", fill="both", expand=True)
         self._enable_tree_drag_selection(self.gog_files_tree)
 
-        buttons = tk.Frame(body, bg=self.PANEL)
-        buttons.pack(fill="x", pady=(8, 0))
         ttk.Button(buttons, text=translate_ui("Seleziona tutti", self.language),
                    command=self._select_all_gog_files).pack(side="left")
         ttk.Button(buttons, text=translate_ui("Aggiungi selezionati",
                                               self.language),
                    style="Accent.TButton",
-                   command=self._add_gog_selected).pack(side="left", padx=(6, 0))
+                   command=self._add_gog_selected).pack(side="left", padx=(8, 0))
         ttk.Button(buttons, text=translate_ui("Chiudi", self.language),
                    command=self._close_gog_library).pack(side="right")
 
@@ -10289,8 +10513,8 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             return
         game = getattr(self, "gog_current_game", None) or {}
         game_title = str(game.get("title") or "GOG")
-        folder = os.path.join(self.destination.get(),
-                              sanitize_filename(game_title, "GOG"))
+        base = self.gog_folder_var.get() or self.destination.get()
+        folder = os.path.join(base, sanitize_filename(game_title, "GOG"))
         self._import_group_counter += 1
         group_iid = f"import-group-{self._import_group_counter}"
         group = self._ensure_import_group(group_iid, game_title,
@@ -10364,17 +10588,17 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             return
         embedded = extract_urls_from_text(url)
         if len(embedded) > 1:
+            folder = self._ask_download_folder(f"{len(embedded)} link")
+            if folder is None:
+                return
             self.url_var.set("")
-            added = self._enqueue_imported_urls(embedded)
+            added = self._enqueue_imported_urls(embedded, folder)
             if added:
                 self._reveal_imported_tasks(added)
             self.url_entry.focus_set()
             return
         if len(embedded) == 1:
             url = embedded[0]
-        if looks_like_privatebin_url(url):
-            self._start_auto_import(url)
-            return
         local_path = urllib.parse.unquote(url[7:]) if url.lower().startswith("file://") else url
         if local_path.lower().endswith(".torrent") and os.path.isfile(os.path.expanduser(local_path)):
             if self._add_torrent_file(os.path.expanduser(local_path)):
@@ -10382,6 +10606,23 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             return
         if parse_magnet_uri(url) or url.lower().startswith("magnet:"):
             self._add_magnet(url)
+            return
+        # Torrent e magnet scelgono la cartella nella finestra dei file;
+        # per gli altri link la si chiede qui.
+        if is_mega_host(url) and not parse_mega_file_url(url):
+            messagebox.showwarning(
+                translate_ui("Link MEGA", self.language),
+                translate_ui(
+                    "Inserisci un link MEGA di un singolo file: le cartelle non sono supportate.",
+                    self.language),
+                parent=self.root)
+            return
+        folder = self._ask_download_folder(url)
+        if folder is None:
+            return
+        self._link_folders[url.strip()] = folder
+        if looks_like_privatebin_url(url):
+            self._start_auto_import(url)
             return
         if parse_github_release_url(url):
             self._request_github_release(url)
@@ -10391,20 +10632,12 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
                         for host in PROTECTED_HOSTS)
         parsed = urllib.parse.urlsplit(url)
         is_web_url = parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
-        if is_mega_host(url) and not parse_mega_file_url(url):
-            messagebox.showwarning(
-                translate_ui("Link MEGA", self.language),
-                translate_ui(
-                    "Inserisci un link MEGA di un singolo file: le cartelle non sono supportate.",
-                    self.language),
-                parent=self.root)
-            return
         if (is_web_url and not _is_direct_file_url(url) and not protected
                 and not is_mega_host(url)):
             self._request_page_links(url)
             return
         try:
-            task = self.manager.add(url)
+            task = self.manager.add(url, download_dir=folder)
         except ValueError as exc:
             messagebox.showwarning(translate_ui("URL non valido", self.language), str(exc), parent=self.root)
             return
@@ -10516,7 +10749,10 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             for asset, var in zip(rows, vars_):
                 if var.get():
                     try:
-                        task = self.manager.add(asset["url"], filename=asset["name"])
+                        task = self.manager.add(
+                            asset["url"], filename=asset["name"],
+                            download_dir=self._link_folders.get(
+                                self._github_input_urls.get(endpoint, "").strip()))
                     except ValueError as exc:
                         messagebox.showwarning(translate_ui("URL non valido", self.language), str(exc), parent=window)
                         continue
@@ -10545,6 +10781,68 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         except tk.TclError:
             pass
 
+    def _folder_row(self, parent, variable, window):
+        """Riga "Salva in" con il pulsante per cambiare la cartella."""
+        row = tk.Frame(parent, bg=self.PANEL)
+        tk.Label(row, text=translate_ui("SALVA IN", self.language), bg=self.PANEL,
+                 fg=self.ACCENT, font=(APP_FONT_FAMILY, 8, "bold")).pack(side="left", padx=(0, 10))
+
+        def choose():
+            self._choose_torrent_files(
+                folder_mode=True, initial_path=variable.get(),
+                on_folder_selected=variable.set, parent=window)
+
+        ttk.Button(row, text=translate_ui("Cambia cartella…", self.language),
+                   command=choose).pack(side="right", padx=(10, 0))
+        pill = PillEntryFrame(row, height=38, fill=self.SURFACE, border="#383838",
+                              focus_border=self.ACCENT, pad=16)
+        entry = ttk.Entry(pill, textvariable=variable, style="Pill.TEntry", state="readonly")
+        pill.attach(entry)
+        pill.pack(side="left", fill="x", expand=True)
+        return row
+
+    def _ask_download_folder(self, description):
+        """Chiede dove salvare un download; None se l'utente annulla."""
+        window = tk.Toplevel(self.root)
+        window.title(translate_ui("Nuovo download", self.language))
+        window.configure(bg=self.PANEL)
+        window.transient(self.root)
+        window.resizable(False, False)
+        body = tk.Frame(window, bg=self.PANEL, padx=18, pady=16)
+        body.pack(fill="both", expand=True)
+        title = tk.Frame(body, bg=self.PANEL)
+        title.pack(fill="x")
+        tk.Frame(title, bg=self.ACCENT, width=4, height=18).pack(side="left", padx=(0, 10))
+        tk.Label(title, text=translate_ui("Nuovo download", self.language), bg=self.PANEL,
+                 fg=self.TEXT, font=(APP_FONT_FAMILY, 12, "bold")).pack(side="left")
+        short = description if len(description) <= 80 else description[:79] + "…"
+        tk.Label(body, text=short, bg=self.PANEL, fg=self.MUTED, anchor="w",
+                 font=(APP_FONT_FAMILY, 9)).pack(fill="x", pady=(8, 12))
+        folder = tk.StringVar(value=self.destination.get())
+        self._folder_row(body, folder, window).pack(fill="x")
+        result = []
+
+        def confirm(_event=None):
+            result.append(folder.get())
+            window.destroy()
+
+        buttons = tk.Frame(body, bg=self.PANEL)
+        buttons.pack(fill="x", pady=(18, 0))
+        ttk.Button(buttons, text=translate_ui("Annulla", self.language),
+                   command=window.destroy).pack(side="right")
+        ttk.Button(buttons, text=translate_ui("Aggiungi", self.language), style="Accent.TButton",
+                   command=confirm).pack(side="right", padx=(0, 8))
+        window.bind("<Return>", confirm)
+        window.bind("<Escape>", lambda _e: window.destroy())
+        window.update_idletasks()
+        window.geometry(f"640x{window.winfo_reqheight()}")
+        _center_window(window, self.root)
+        self._applica_titlebar_finestra(window)
+        window.grab_set()
+        window.focus_set()
+        window.wait_window()
+        return result[0] if result else None
+
     def _show_torrent_selection(self, placeholder_id, job):
         placeholder = self.tasks_by_id.get(placeholder_id)
         if (placeholder_id in self._cancelled_torrent_selections or placeholder is None
@@ -10566,10 +10864,10 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             return
         window = tk.Toplevel(self.root)
         window.title(translate_ui("Seleziona i file del torrent", self.language))
-        window.geometry("700x500")
+        window.geometry("760x580")
         window.configure(bg=self.PANEL)
         window.transient(self.root)
-        window.minsize(540, 330)
+        window.minsize(620, 440)
         body = tk.Frame(window, bg=self.PANEL, padx=18, pady=16)
         body.pack(fill="both", expand=True)
         tk.Label(body, text=translate_ui("Seleziona i file del torrent", self.language), bg=self.PANEL,
@@ -10632,6 +10930,9 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             row.columnconfigure(1, weight=1)
         total_label = tk.Label(body, text="", bg=self.PANEL, fg=self.MUTED, font=(APP_FONT_FAMILY, 9))
         total_label.pack(anchor="w", pady=(8, 0))
+        save_folder = tk.StringVar(
+            value=getattr(job, "save_path", None) or self.destination.get())
+        self._folder_row(body, save_folder, window).pack(fill="x", pady=(8, 0))
         def update_total():
             total = sum(item["size"] for item, var in vars_ if var.get())
             total_label.configure(text=f"{translate_ui('Totale selezionato:', self.language)} {human_size(total)}")
@@ -10643,8 +10944,13 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             update_total()
         def confirm():
             selected = sorted({item["index"] for item, var in vars_ if var.get()})
+            folder = save_folder.get()
             self._close_torrent_selection(window)
-            self.manager.confirm_torrent_selection(placeholder, job, selected)
+            try:
+                self.manager.confirm_torrent_selection(placeholder, job, selected, folder)
+            except (OSError, RuntimeError) as exc:
+                logging.exception("Cartella torrent non utilizzabile")
+                messagebox.showerror("DOWNLOADVERSE", str(exc), parent=self.root)
         def cancel():
             self._cancel_torrent_selection_dialog(placeholder, job, window)
         buttons = tk.Frame(body, bg=self.PANEL)
@@ -10763,7 +11069,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         if not iid:
             return None
         tags = self.tree.item(iid, "tags")
-        if tags not in (("import_group",), ("torrent_group",)):
+        if tags != ("import_group",):
             return None
         try:
             element = self.tree.identify_element(event.x, event.y)
@@ -10773,10 +11079,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             return None
         self.tree.selection_set(iid)
         self.tree.focus(iid)
-        if tags == ("import_group",):
-            self._toggle_import_group(iid)
-        else:
-            self._toggle_torrent_group(iid)
+        self._toggle_import_group(iid)
         return "break"
 
     @staticmethod
@@ -10934,9 +11237,21 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         if self.tree.item(row, "tags") in (("import_group",), ("torrent_group",)):
             self.tree.selection_set(row)
             self.tree.focus(row)
+            self._activate_group(row)
             return "break"
         self.tree.selection_set(row)
         self._activate_row()
+
+    def _activate_group(self, iid):
+        if self.tree.item(iid, "tags") != ("torrent_group",):
+            return
+        job = self._torrent_group_job(iid)
+        if job is None:
+            return
+        if all(t.state == "Completato" for t in self._torrent_tasks(job)):
+            self._open_folder()
+        else:
+            self._open_torrent_panel(job)
 
     def _activate_row(self):
         """Doppio click: un file completato apre la cartella invece di riscaricarsi."""
@@ -10966,6 +11281,10 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         return "break"
 
     def _download_now(self):
+        job = self._selected_torrent_job()
+        if job is not None:
+            self._resume_torrent(self._torrent_tasks(job))
+            return
         task = self._selected()
         if task and task.torrent_placeholder:
             return
@@ -10979,7 +11298,11 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             group_tasks = [self.tasks_by_id[ident]
                            for ident in self._import_group_task_ids(selection[0])
                            if ident in self.tasks_by_id]
-            self.manager.toggle_pause_group(group_tasks)
+            if (self.tree.item(selection[0], "tags") == ("torrent_group",)
+                    and self._pause_action_for_selection() == "resume"):
+                self._resume_torrent(group_tasks)
+            else:
+                self.manager.toggle_pause_group(group_tasks)
             self._refresh_pause_button()
             return
         task = self._selected()
@@ -11001,6 +11324,11 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         self._refresh_pause_button()
 
     def _cancel(self):
+        job = self._selected_torrent_job()
+        if job is not None:
+            for task in self._torrent_tasks(job):
+                self.manager.cancel(task)
+            return
         task = self._selected()
         if task:
             if task.torrent_placeholder and parse_magnet_uri(task.url):
@@ -11019,6 +11347,11 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
                 self.manager.cancel(task)
 
     def _set_priority(self, priority):
+        job = self._selected_torrent_job()
+        if job is not None:
+            for task in self._torrent_tasks(job):
+                self.manager.set_priority(task, priority)
+            return
         task = self._selected()
         if task:
             self.manager.set_priority(task, priority)
@@ -11043,8 +11376,8 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
     def _remove_empty_torrent_groups(self):
         for iid in self.tree.get_children(""):
             tags = self.tree.item(iid, "tags")
-            if tags in (("torrent_group",), ("import_group",)) \
-                    and not self.tree.get_children(iid):
+            if (tags == ("torrent_group",) and self._torrent_group_job(iid) is None) \
+                    or (tags == ("import_group",) and not self.tree.get_children(iid)):
                 self.tree.delete(iid)
                 self.import_groups.pop(iid, None)
 
@@ -11055,6 +11388,14 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
     def _open_folder(self):
         task = self._selected()
         path = os.path.dirname(task.path) if task and task.path else self.destination.get()
+        job = self._selected_torrent_job()
+        if job is not None:
+            folders = [os.path.dirname(t.path) for t in self._torrent_tasks(job) if t.path]
+            if folders:
+                try:
+                    path = os.path.commonpath(folders)
+                except ValueError:
+                    path = folders[0]
         os.makedirs(path, exist_ok=True)
         try:
             if sys.platform == "win32":
@@ -11067,6 +11408,10 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             messagebox.showerror(translate_ui("Impossibile aprire la cartella", self.language), str(exc), parent=self.root)
 
     def _show_info(self):
+        job = self._selected_torrent_job()
+        if job is not None:
+            self._open_torrent_panel(job)
+            return
         task = self._selected()
         if not task:
             return
@@ -11141,12 +11486,12 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
                   size, speed, upload_speed, peer_value, translate_ui(task.priority, self.language),
                   (translate_ui(task.error, self.language) if task.state == "Errore" and task.error else translate_ui(task.state, self.language)))
         iid = str(task.id)
-        if self.tree.exists(iid):
+        if task.torrent_job is not None and task.torrent_job.group_iid:
+            pass
+        elif self.tree.exists(iid):
             self.tree.item(iid, text=task.name, values=values, tags=(task.id,))
         else:
-            if task.torrent_job is not None and task.torrent_job.group_iid:
-                parent = task.torrent_job.group_iid
-            elif (getattr(task, "import_group_iid", None)
+            if (getattr(task, "import_group_iid", None)
                   and self.tree.exists(task.import_group_iid)):
                 parent = task.import_group_iid
             else:
@@ -11168,35 +11513,277 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         group_iid = job.group_iid
         if not group_iid or not self.tree.exists(group_iid):
             return
-        children = list(job.tasks.values())
+        children = self._torrent_tasks(job)
+        if not children:
+            return
         downloaded, total, percent = aggregate_torrent_progress(children)
-        percent_text = f"{percent}%" if children else "—"
         states = {task.state for task in children}
-        if states and states <= {"Completato"}:
+        if states <= {"Completato"}:
             state = "Completato"
-        elif "In corso" in states or "In avvio" in states or "Connessione…" in states:
+        elif states & {"In corso", "In avvio", "Connessione…"}:
             state = "In corso"
-        elif states and states <= {"In pausa"}:
+        elif "In coda" in states:
+            state = "In coda"
+        elif "In pausa" in states:
             state = "In pausa"
         elif "Errore" in states:
             state = "Errore"
-        elif "Annullato" in states:
-            state = "Annullato"
         else:
-            state = "In coda"
-        group_name = self.tree.item(group_iid, "text")
-        try:
-            is_open = bool(int(self.tree.item(group_iid, "open") or 0))
-        except (tk.TclError, TypeError, ValueError):
-            is_open = False
+            state = "Annullato"
         download_rate = f"{human_size(job.download_rate)}/s" if job.download_rate > 0 else "0 B/s"
         upload_rate = f"{human_size(job.upload_rate)}/s" if job.upload_rate > 0 else "0 B/s"
-        self.tree.item(group_iid, text=group_name,
-                       image=self._group_image(is_open),
-                       values=(
-            "", percent_text, human_size(total) if total > 0 else "—", download_rate, upload_rate,
-            str(job.peer_count), "", translate_ui(state, self.language)))
+        priority = children[0].priority
+        self.tree.item(group_iid, values=(
+            "", f"{percent}%", human_size(total) if total > 0 else "—", download_rate,
+            upload_rate, str(job.peer_count), translate_ui(priority, self.language),
+            translate_ui(state, self.language)))
         self._schedule_progress_overlay()
+
+    # ------------------------------------------------------------------
+    # Dettagli del torrent (in basso nell'area download)
+    # ------------------------------------------------------------------
+    TORRENT_ROW = 26
+
+    def _open_torrent_panel(self, job):
+        self._close_torrent_panel()
+        panel = tk.Frame(self.tree.master, bg=self.ROW)
+        tk.Frame(panel, bg=self.LINE, height=1).pack(fill="x", pady=(4, 8))
+
+        head = tk.Frame(panel, bg=self.ROW)
+        head.pack(fill="x", padx=8)
+        close = tk.Label(head, text="✕", bg=self.ROW, fg=self.MUTED, cursor="hand2",
+                         font=("Segoe UI Symbol", 11))
+        close.pack(side="right")
+        close.bind("<Button-1>", lambda _e: self._close_torrent_panel())
+        tk.Frame(head, bg=self.ACCENT, width=3, height=14).pack(side="left", padx=(0, 8))
+        title = tk.Label(head, bg=self.ROW, fg=self.TEXT, anchor="w",
+                         font=(APP_FONT_FAMILY, 10, "bold"))
+        title.pack(side="left", fill="x", expand=True)
+
+        stats = tk.Label(panel, bg=self.ROW, fg=self.MUTED, anchor="w",
+                         font=(APP_FONT_FAMILY, 9))
+        stats.pack(fill="x", padx=8, pady=(4, 2))
+        seed_bar = tk.Canvas(panel, bg=self.ROW, height=18, highlightthickness=0, bd=0)
+        seed_bar.pack(fill="x", padx=8)
+        header = tk.Canvas(panel, bg=self.ROW, height=22, highlightthickness=0, bd=0)
+        header.pack(fill="x", padx=8, pady=(6, 0))
+
+        holder = tk.Frame(panel, bg=self.ROW)
+        holder.pack(fill="x", padx=8, pady=(0, 4))
+        rows = tk.Canvas(holder, bg=self.ROW, height=self.TORRENT_ROW * 5,
+                         highlightthickness=0, bd=0)
+        scroll = FluidScrollbar(holder, orient="vertical", bg=self.ROW,
+                                command=self._scroll_torrent_panel)
+        scroll.pack(side="right", fill="y")
+        rows.pack(side="left", fill="x", expand=True)
+
+        self._torrent_panel = {
+            "job": job, "frame": panel, "title": title, "stats": stats,
+            "seed": seed_bar, "header": header, "rows": rows, "scroll": scroll,
+            "offset": 0, "photos": {}, "after": None,
+        }
+        rows.bind("<Configure>", lambda _e: self._draw_torrent_panel(), add="+")
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            rows.bind(sequence, self._torrent_panel_wheel)
+        panel.pack(side="bottom", fill="x", before=self.tree)
+        self._tick_torrent_panel()
+
+    def _close_torrent_panel(self):
+        state = getattr(self, "_torrent_panel", None)
+        self._torrent_panel = None
+        if not state:
+            return
+        try:
+            if state["after"]:
+                self.root.after_cancel(state["after"])
+            state["frame"].destroy()
+        except tk.TclError:
+            pass
+        self._schedule_progress_overlay()
+
+    def _tick_torrent_panel(self):
+        state = getattr(self, "_torrent_panel", None)
+        if not state:
+            return
+        if not self._torrent_tasks(state["job"]):
+            self._close_torrent_panel()
+            return
+        try:
+            self._draw_torrent_panel()
+            state["after"] = self.root.after(700, self._tick_torrent_panel)
+        except tk.TclError:
+            self._torrent_panel = None
+
+    def _torrent_swarm(self, job):
+        """(seed connessi, seed totali, peer connessi, peer totali) o None."""
+        try:
+            status = job.handle.status()
+            seeds = int(status.num_seeds)
+            peers = max(0, int(status.num_peers) - seeds)
+            # num_complete/num_incomplete arrivano dal tracker (-1 se ignoti).
+            all_seeds = int(status.num_complete)
+            if all_seeds < 0:
+                all_seeds = int(status.list_seeds)
+            all_peers = int(status.num_incomplete)
+            if all_peers < 0:
+                all_peers = max(0, int(status.list_peers) - int(status.list_seeds))
+        except Exception:
+            return None
+        return seeds, max(seeds, all_seeds), peers, max(peers, all_peers)
+
+    def _draw_availability(self, canvas, job):
+        """Barra delle parti disponibili nello sciame, come nei client BitTorrent."""
+        canvas.delete("all")
+        width = canvas.winfo_width()
+        if width <= 260:
+            return
+        try:
+            pieces = list(job.handle.piece_availability())
+        except Exception:
+            pieces = []
+        left, right = 108, 56
+        bar_width = width - left - right
+        copies = "—"
+        levels = []
+        if pieces:
+            # Copie distribuite: il minimo più la quota di parti che lo superano.
+            lowest = min(pieces)
+            copies = f"{lowest + sum(1 for n in pieces if n > lowest) / len(pieces):.2f}"
+            total = len(pieces)
+            for x in range(bar_width):
+                start = x * total // bar_width
+                end = max(start + 1, (x + 1) * total // bar_width)
+                # Il minimo del tratto: le parti mancanti restano visibili.
+                levels.append(min(pieces[start:end]))
+        canvas.create_text(4, 9, anchor="w", fill=self.ACCENT,
+                           text=translate_ui("DISPONIBILITÀ", self.language),
+                           font=(APP_FONT_FAMILY, 8, "bold"))
+        canvas.create_text(width - 4, 9, anchor="e", text=copies, fill=self.TEXT,
+                           font=(APP_FONT_FAMILY, 9))
+        renderer = _load_optional("ui_render")
+        image_tk = _load_optional("PIL.ImageTk")
+        if renderer is None or image_tk is None:
+            return
+        photo = image_tk.PhotoImage(
+            renderer.availability_bar(bar_width, 10, levels, self.ROW))
+        self._torrent_panel["availability"] = photo
+        canvas.create_image(left, 4, anchor="nw", image=photo)
+
+    def _torrent_bar_image(self, width, height, percent, mode):
+        renderer = _load_optional("ui_render")
+        image_tk = _load_optional("PIL.ImageTk")
+        if renderer is None or image_tk is None:
+            return None
+        cache = self._torrent_panel["photos"]
+        key = (width, height, int(percent), mode)
+        if key not in cache:
+            if len(cache) > 300:
+                cache.clear()
+            cache[key] = image_tk.PhotoImage(renderer.progress_bar(
+                width, height, percent, mode, 0.0, background=self.ROW))
+        return cache[key]
+
+    def _torrent_columns(self, width):
+        """Posizioni: nome, dimensione, scaricato, barra, percentuale."""
+        bar = max(90, min(220, width // 5))
+        percent_right = width - 4
+        bar_left = percent_right - 46 - bar
+        done_right = bar_left - 16
+        size_right = done_right - 100
+        return 4, size_right, done_right, bar_left, bar, percent_right
+
+    def _draw_torrent_panel(self):
+        state = getattr(self, "_torrent_panel", None)
+        if not state:
+            return
+        job = state["job"]
+        tasks = self._torrent_tasks(job)
+        if not tasks:
+            return
+        _done, total, percent = aggregate_torrent_progress(tasks)
+        if job.group_iid and self.tree.exists(job.group_iid):
+            state["title"].configure(text=self.tree.item(job.group_iid, "text"))
+        swarm = self._torrent_swarm(job)
+        t = lambda text: translate_ui(text, self.language)
+        if swarm:
+            seeds, all_seeds, peers, all_peers = swarm
+            counts = (f"Seed {seeds} ({all_seeds} {t('nello sciame')})   ·   "
+                      f"Peer {peers} ({all_peers} {t('nello sciame')})")
+        else:
+            counts = "Seed —   ·   Peer —"
+        state["stats"].configure(text=(
+            f"{counts}   ·   ↓ {human_size(job.download_rate)}/s   ·   "
+            f"↑ {human_size(job.upload_rate)}/s   ·   {percent}% / {human_size(total)}"
+            f"   ·   {len(tasks)} file"))
+
+        self._draw_availability(state["seed"], job)
+
+        rows = state["rows"]
+        width, height = rows.winfo_width(), rows.winfo_height()
+        if width < 200:
+            return
+        name_x, size_x, done_x, bar_x, bar_w, percent_x = self._torrent_columns(width)
+        header = state["header"]
+        header.delete("all")
+        for x, anchor, text in ((name_x, "w", t("NOME FILE")), (size_x, "e", t("DIMENSIONE")),
+                                (done_x, "e", t("SCARICATO")), (bar_x, "w", t("PROGRESSO"))):
+            header.create_text(x, 11, anchor=anchor, text=text, fill=self.MUTED,
+                               font=(APP_FONT_FAMILY, 8, "bold"))
+
+        row_h = self.TORRENT_ROW
+        content = len(tasks) * row_h
+        offset = max(0, min(state["offset"], content - height))
+        state["offset"] = offset
+        state["scroll"].set(offset / content, min(1.0, (offset + height) / content))
+        rows.delete("all")
+        font = self._torrent_font()
+        name_room = max(60, size_x - 100 - name_x)
+        # Si disegnano solo le righe visibili: i torrent possono avere migliaia di file.
+        for number in range(offset // row_h, min(len(tasks), (offset + height) // row_h + 1)):
+            task = tasks[number]
+            middle = number * row_h - offset + row_h // 2
+            name = os.path.basename(task.name) or task.name
+            if font.measure(name) > name_room:
+                while name and font.measure(name + "…") > name_room:
+                    name = name[:-1]
+                name += "…"
+            value = task.percent if task.total is not None else 0
+            mode = ("completed" if value >= 100 else
+                    "paused" if task.state == "In pausa" else "normal")
+            rows.create_text(name_x, middle, anchor="w", text=name, fill=self.TEXT, font=font)
+            rows.create_text(size_x, middle, anchor="e", text=human_size(task.total),
+                             fill=self.MUTED, font=font)
+            rows.create_text(done_x, middle, anchor="e", text=human_size(task.downloaded),
+                             fill=self.MUTED, font=font)
+            photo = self._torrent_bar_image(bar_w, 10, value, mode)
+            if photo is not None:
+                rows.create_image(bar_x, middle - 5, anchor="nw", image=photo)
+            rows.create_text(percent_x, middle, anchor="e", text=f"{value}%",
+                             fill=self.TEXT, font=font)
+
+    def _torrent_font(self):
+        font = getattr(self, "_torrent_row_font", None)
+        if font is None:
+            import tkinter.font as tkfont
+            font = self._torrent_row_font = tkfont.Font(family=APP_FONT_FAMILY, size=9)
+        return font
+
+    def _scroll_torrent_panel(self, action, value, unit=None):
+        state = getattr(self, "_torrent_panel", None)
+        if not state:
+            return
+        rows = state["rows"]
+        count = len(self._torrent_tasks(state["job"]))
+        if action == "moveto":
+            state["offset"] = int(float(value) * count * self.TORRENT_ROW)
+        else:
+            step = rows.winfo_height() if str(unit).startswith("page") else self.TORRENT_ROW
+            state["offset"] += int(float(value)) * step
+        self._draw_torrent_panel()
+
+    def _torrent_panel_wheel(self, event):
+        self._scroll_torrent_panel("scroll", self._wheel_units(event), "units")
+        return "break"
 
     def _tree_scrolled(self, first, last):
         self.scrollbar.set(first, last)
@@ -11277,10 +11864,20 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             if tuple(tree["displaycolumns"]) != display:
                 tree["displaycolumns"] = display
             for name in visible:
-                tree.column(name, width=max(1, widths[name]), stretch=False)
+                # Ogni tree.column() ricalcola la tabella: solo se cambia davvero.
+                if int(tree.column(name, "width")) != max(1, widths[name]):
+                    tree.column(name, width=max(1, widths[name]), stretch=False)
         except tk.TclError:
             return
         self._schedule_progress_overlay()
+
+    def _queue_column_fit(self):
+        """Durante il ridimensionamento le colonne si adattano al massimo ogni 50 ms."""
+        if getattr(self, "_column_fit_after", None) is None:
+            def run():
+                self._column_fit_after = None
+                self._fit_tree_columns()
+            self._column_fit_after = self.root.after(50, run)
 
     def _tree_rows_top(self):
         """Y dell'inizio della prima riga visibile del Treeview."""
@@ -11326,7 +11923,8 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             logging.exception("Errore durante l'animazione della barra di avanzamento")
             animated = False
         try:
-            self.root.after(60 if animated else 250, self._progress_overlay_tick)
+            # Il ridisegno completo serve solo ai dati; il movimento è a parte.
+            self.root.after(200 if animated else 250, self._progress_overlay_tick)
         except tk.TclError:
             pass
 
@@ -11392,22 +11990,14 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         image_tk = _load_optional("PIL.ImageTk")
         row_background = self.SELECT_BG if selected else self.ROW
         if renderer is not None and image_tk is not None:
-            bucket = 0
+            # Larghezza a scatti di 8 px: ridimensionando si riusano le immagini.
+            bar_width = max(8, int(x1 - x0) // 8 * 8)
+            spec = (bar_width, int(round(bar_height)), int(percent or 0), mode, row_background)
+            now = time.monotonic()
+            item = canvas.create_image(x0, y0, anchor="nw",
+                                       image=self._progress_photo(spec, now))
             if downloading:
-                bucket = int(((self._overlay_phase % (2 * math.pi))
-                              / (2 * math.pi)) * 16)
-            key = (int(round(x1 - x0)), int(round(bar_height)),
-                   int(percent or 0), mode, bucket, row_background)
-            photo = self._progress_photo_cache.get(key)
-            if photo is None:
-                if len(self._progress_photo_cache) > 320:
-                    self._progress_photo_cache.clear()
-                rendered = renderer.progress_bar(
-                    x1 - x0, bar_height, percent or 0, mode, self._overlay_phase,
-                    background=row_background)
-                photo = image_tk.PhotoImage(rendered)
-                self._progress_photo_cache[key] = photo
-            canvas.create_image(x0, y0, anchor="nw", image=photo)
+                self._add_bar_animation(canvas, item, spec, x0, y0, now)
             return downloading
         y1 = y0 + bar_height
         radius = bar_height / 2
@@ -11438,6 +12028,88 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             self._rounded_rect(canvas, start, y0 + 1.5, start + band_width,
                                y1 - 1.5, (bar_height - 3) / 2, shine)
         return downloading
+
+    PULSE_LEVELS = 40
+    SHINE_WIDTH = 30
+
+    def _progress_photo(self, spec, now):
+        """Immagine della barra; per quelle attive cambia con la pulsazione."""
+        width, height, percent, mode, background = spec
+        level = 0
+        if mode == "downloading":
+            level = round((0.5 + 0.5 * math.sin(now * 3.0)) * (self.PULSE_LEVELS - 1))
+        key = spec + (level,)
+        photo = self._progress_photo_cache.get(key)
+        if photo is None:
+            if len(self._progress_photo_cache) > 900:
+                self._progress_photo_cache.clear()
+            phase = math.asin(max(-1.0, min(1.0, 2 * level / (self.PULSE_LEVELS - 1) - 1)))
+            renderer = _load_optional("ui_render")
+            photo = self._progress_photo_cache[key] = _load_optional("PIL.ImageTk").PhotoImage(
+                renderer.progress_bar(width, height, percent, mode, phase,
+                                      background=background, band=False))
+        return photo
+
+    def _add_bar_animation(self, canvas, item, spec, x0, y0, now):
+        width, height, percent = spec[:3]
+        fill = int(width * percent / 100)
+        band = None
+        span = 0
+        if fill > 24:
+            band_width = min(self.SHINE_WIDTH, fill - 2)
+            span = max(1, fill - band_width)
+            key = ("band", band_width, height)
+            photo = self._progress_photo_cache.get(key)
+            if photo is None:
+                photo = self._progress_photo_cache[key] = _load_optional("PIL.ImageTk").PhotoImage(
+                    _load_optional("ui_render").shine_band(band_width, height))
+            band = canvas.create_image(self._shine_x(x0, span, now), y0, anchor="nw",
+                                       image=photo)
+        # [elemento, immagine mostrata, spec, riflesso, x, y, corsa]
+        self._bar_animations.append([item, None, spec, band, x0, y0, span])
+
+    @staticmethod
+    def _shine_x(x0, span, now):
+        return x0 + span * (0.5 + 0.5 * math.sin(now * 2.7))
+
+    def _start_bar_animation(self):
+        if self._animation_after is None and self._bar_animations:
+            self._set_fine_timer(True)
+            self._animate_bars()
+
+    def _animate_bars(self):
+        """Circa 60 fotogrammi al secondo: sposta solo riflesso e colore."""
+        self._animation_after = None
+        canvas = getattr(self, "progress_overlay", None)
+        started = time.monotonic()
+        try:
+            if not self._bar_animations or canvas is None or not canvas.winfo_viewable():
+                self._set_fine_timer(False)
+                return
+            for entry in self._bar_animations:
+                item, shown, spec, band, x0, y0, span = entry
+                photo = self._progress_photo(spec, started)
+                if photo is not shown:
+                    canvas.itemconfigure(item, image=photo)
+                    entry[1] = photo
+                if band is not None:
+                    canvas.coords(band, self._shine_x(x0, span, started), y0)
+            spent = int((time.monotonic() - started) * 1000)
+            self._animation_after = self.root.after(max(1, 15 - spent), self._animate_bars)
+        except tk.TclError:
+            self._set_fine_timer(False)
+
+    def _set_fine_timer(self, enabled):
+        """I timer di Windows scattano ogni 15,6 ms: durante l'animazione a 1 ms."""
+        if os.name != "nt" or enabled == getattr(self, "_fine_timer", False):
+            return
+        try:
+            import ctypes
+            winmm = ctypes.windll.winmm
+            (winmm.timeBeginPeriod if enabled else winmm.timeEndPeriod)(1)
+            self._fine_timer = enabled
+        except (OSError, AttributeError):
+            pass
 
     def _draw_progress_overlay(self):
         tree = self.tree
@@ -11485,6 +12157,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             canvas.place(in_=tree, x=column_x, y=top,
                          width=column_width, height=canvas_height)
         canvas.delete("all")
+        self._bar_animations = []
         selected = set(tree.selection())
         now = time.monotonic()
         elapsed = max(0.0, now - getattr(self, "_overlay_clock", now))
@@ -11496,6 +12169,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
             if self._draw_progress_bar(canvas, iid, cell_w, cell_h,
                                        cell_y - top, iid in selected):
                 animated = True
+        self._start_bar_animation()
         return animated
 
     def _overlay_tree_y(self, event):
@@ -11526,6 +12200,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         self.tree.selection_set(iid)
         self.tree.focus(iid)
         if self.tree.item(iid, "tags") in (("import_group",), ("torrent_group",)):
+            self._activate_group(iid)
             return "break"
         self._activate_row()
         return "break"
@@ -11559,16 +12234,18 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
         label = getattr(self, "stats_label", None)
         if label is None:
             return
-        active = queued = 0
+        active_keys, queued_keys = set(), set()
         speed = 0.0
         for task in list(self.tasks_by_id.values()):
             if task.torrent_placeholder:
                 continue
+            key = DownloadManager._slot_key(task)
             if task.running and task.state == "In corso":
-                active += 1
+                active_keys.add(key)
                 speed += max(0.0, task.speed)
             elif task.state == "In coda":
-                queued += 1
+                queued_keys.add(key)
+        active, queued = len(active_keys), len(queued_keys - active_keys)
         if active or queued:
             text = f"●  {active} {translate_ui('attivi', self.language)}"
             if queued:
@@ -11711,7 +12388,7 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
                         continue
                     if self.tree.exists(str(placeholder_id)):
                         self.tree.delete(str(placeholder_id))
-                    if len(children) > 1:
+                    if children:
                         job = _job
                         group_iid = f"torrent-group-{placeholder_id}"
                         name = ""
@@ -11719,11 +12396,12 @@ try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction 
                             name = job.info.name()
                         except Exception:
                             pass
+                        if len(children) == 1:
+                            name = os.path.basename(children[0].name) or name
                         if not name:
                             name = os.path.basename(children[0].name.split(os.sep, 1)[0]) or children[0].name
                         job.group_iid = group_iid
                         self.tree.insert("", "end", iid=group_iid, text=name,
-                                         image=self._group_image(True), open=True,
                                          values=("", "", "", "0 B/s", "0 B/s", str(job.peer_count), "", ""),
                                          tags=("torrent_group",))
                     if getattr(old, "_restore_torrent_children", None) is not None:
@@ -11901,8 +12579,25 @@ def main():
     except ImportError as exc:
         raise SystemExit(f"Tkinter/Tcl non disponibile: {exc}")
     root = tk.Tk()
+    # La finestra resta trasparente finché tutta l'interfaccia è disegnata,
+    # così non si vedono riquadri bianchi comporsi uno alla volta.
+    try:
+        root.attributes("-alpha", 0.0)
+    except tk.TclError:
+        pass
+    root.configure(bg=DownloaderApp.BG)
     root.report_callback_exception = sys.excepthook
     DownloaderApp(root)
+    try:
+        root.update()
+        root.attributes("-alpha", 1.0)
+    except tk.TclError:
+        pass
+    try:
+        import pyi_splash  # presente solo nell'exe portabile
+        pyi_splash.close()
+    except Exception:
+        pass
     root.mainloop()
     return 0
 

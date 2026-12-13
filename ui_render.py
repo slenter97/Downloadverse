@@ -77,9 +77,39 @@ def rounded_box(width, height, fill, border=None, border_width=1, radius=None):
     """
     width = max(4, int(width))
     height = max(4, int(height))
+    corner_px = height / 2 if radius is None else min(height / 2, max(0, radius))
+    edge = int(math.ceil(corner_px)) + int(math.ceil(border_width)) + 1
+    tile = (2 * edge + 1, 2 * edge + 1 if height > 2 * edge + 1 else height)
+    if width > tile[0] * 2:
+        # Solo gli angoli richiedono il supersampling: si disegna un riquadro
+        # piccolo e si allungano i tratti dritti (molto più veloce).
+        small = _rounded_box(tile[0], tile[1], fill, border, border_width, corner_px)
+        return _stretch(small, width, height, edge)
+    return _rounded_box(width, height, fill, border, border_width, corner_px)
+
+
+def _stretch(small, width, height, edge):
+    """Ingrandisce un riquadro arrotondato lasciando intatti gli angoli."""
+    def spans(size, target):
+        if size == target:
+            return [((0, size), (0, target))]
+        return [((0, edge), (0, edge)),
+                ((edge, size - edge), (edge, target - edge)),
+                ((size - edge, size), (target - edge, target))]
+
+    image = Image.new("RGBA", (width, height))
+    for (sx0, sx1), (x0, x1) in spans(small.width, width):
+        for (sy0, sy1), (y0, y1) in spans(small.height, height):
+            part = small.crop((sx0, sy0, sx1, sy1))
+            if part.size != (x1 - x0, y1 - y0):
+                part = part.resize((x1 - x0, y1 - y0), Image.NEAREST)
+            image.paste(part, (x0, y0))
+    return image
+
+
+def _rounded_box(width, height, fill, border, border_width, corner_px):
     big = (width * SCALE, height * SCALE)
-    limit = big[1] / 2
-    corner = limit if radius is None else min(limit, max(0, radius) * SCALE)
+    corner = corner_px * SCALE
     image = Image.new("RGBA", big, (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     if border:
@@ -95,8 +125,21 @@ def rounded_box(width, height, fill, border=None, border_width=1, radius=None):
     return image.resize((width, height), Image.LANCZOS)
 
 
+def shine_band(width, height):
+    """Riflesso che scorre sulle barre attive (RGBA, da sovrapporre)."""
+    width = max(2, int(width))
+    height = max(2, int(height))
+    alpha = Image.new("L", (width, 1), 0)
+    for x in range(width):
+        sine = max(0.0, math.sin(math.pi * x / max(1, width - 1)))
+        alpha.putpixel((x, 0), int(96 * (sine ** 1.4)))
+    band = Image.new("RGBA", (width, height), (255, 255, 255, 0))
+    band.putalpha(alpha.resize((width, height), Image.NEAREST))
+    return band
+
+
 def progress_bar(width, height, percent, mode="downloading", phase=0.0,
-                 background=None):
+                 background=None, band=True):
     """Barra di avanzamento: traccia grigio chiaro + riempimento rosso.
 
     Se ``background`` è indicato (colore esadecimale), l'immagine viene
@@ -161,7 +204,7 @@ def progress_bar(width, height, percent, mode="downloading", phase=0.0,
                                             fill_mask))
 
     # Banda chiara in movimento, visibile solo durante il download.
-    if mode == "downloading" and fill_width > 24 * SCALE and percent < 100:
+    if band and mode == "downloading" and fill_width > 24 * SCALE and percent < 100:
         band_width = min(30 * SCALE, fill_width - 2 * SCALE)
         band = Image.new("L", (band_width, big[1]), 0)
         band_draw = ImageDraw.Draw(band)
@@ -178,3 +221,23 @@ def progress_bar(width, height, percent, mode="downloading", phase=0.0,
         image.paste(Image.new("RGBA", big, (255, 255, 255, 255)), (0, 0), layer)
 
     return finish()
+
+
+def availability_bar(width, height, levels, background):
+    """Barra di disponibilità delle parti.
+
+    ``levels`` ha un valore per ogni colonna di pixel: il numero di peer che
+    possiede le parti di quel tratto (0 = nessuno).
+    """
+    width = max(4, int(width))
+    height = max(4, int(height))
+    strip = Image.new("RGBA", (width, 1), (58, 58, 58, 255))
+    for x, level in enumerate(levels[:width]):
+        if level > 0:
+            ratio = min(1.0, (level - 1) / 3.0)
+            strip.putpixel((x, 0), _blend((150, 14, 8), (255, 92, 66), ratio) + (255,))
+    big = (width * SCALE, height * SCALE)
+    image = Image.new("RGBA", big, _hex_rgba(background))
+    image.paste(strip.resize(big, Image.NEAREST), (0, 0),
+                _rounded_mask(big, big[1] // 2))
+    return image.convert("RGB").resize((width, height), Image.LANCZOS)
